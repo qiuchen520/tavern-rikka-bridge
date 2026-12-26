@@ -24,6 +24,10 @@ import { PresetMessagesPanel } from "./components/PresetMessagesPanel";
 import { RegexPanel } from "./components/RegexPanel";
 import { LorebookPanel } from "./components/LorebookPanel";
 import { ToolboxPanel } from "./components/ToolboxPanel";
+import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
+import { AiSettingsPanel } from "./components/AiSettingsPanel";
+import { loadSettings, saveSettings } from "./ai/settings";
+import type { AiSettings } from "./ai/settings";
 import { Icon, type IconName } from "./components/ui";
 
 type TabId =
@@ -31,9 +35,11 @@ type TabId =
   | "greeting"
   | "system"
   | "lorebook"
+  | "diagnose"
   | "preset"
   | "regex"
-  | "toolbox";
+  | "toolbox"
+  | "ai";
 
 type Theme = "light" | "dark";
 
@@ -42,9 +48,11 @@ const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[]
   { id: "greeting", label: "开场白", icon: "chat", group: "edit" },
   { id: "system", label: "角色设定", icon: "doc", group: "edit" },
   { id: "lorebook", label: "世界书", icon: "book", group: "edit" },
+  { id: "diagnose", label: "诊断优化", icon: "pulse", group: "edit" },
   { id: "preset", label: "预设消息", icon: "layers", group: "adv" },
   { id: "regex", label: "替换规则", icon: "code", group: "adv" },
   { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
+  { id: "ai", label: "AI 设置", icon: "plug", group: "adv" },
 ];
 
 export default function App() {
@@ -54,6 +62,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const [ai, setAi] = useState<AiSettings>(loadSettings);
   const dragDepth = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -67,6 +76,10 @@ export default function App() {
       /* 隐私模式下 localStorage 可能不可用 */
     }
   }, [theme]);
+
+  useEffect(() => {
+    saveSettings(ai);
+  }, [ai]);
 
   const replaceWorkspace = useCallback((ws: WorkspaceState, warns: string[]) => {
     dispatch({ type: "REPLACE", workspace: ws });
@@ -256,6 +269,17 @@ export default function App() {
         return <SystemPromptPanel workspace={workspace} dispatch={dispatch} />;
       case "lorebook":
         return <LorebookPanel workspace={workspace} dispatch={dispatch} onExport={exportLorebook} />;
+      case "diagnose":
+        return (
+          <DiagnosticsPanel
+            workspace={workspace}
+            dispatch={dispatch}
+            ai={ai}
+            onOpenAiSettings={() => setTab("ai")}
+          />
+        );
+      case "ai":
+        return <AiSettingsPanel ai={ai} setAi={setAi} />;
       case "preset":
         return <PresetMessagesPanel workspace={workspace} dispatch={dispatch} />;
       case "regex":

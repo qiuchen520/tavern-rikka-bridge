@@ -17,7 +17,9 @@ export type IconName =
   | "trash"
   | "up"
   | "down"
-  | "x";
+  | "x"
+  | "pulse"
+  | "plug";
 
 const ICONS: Record<IconName, ReactNode> = {
   user: (
@@ -95,6 +97,15 @@ const ICONS: Record<IconName, ReactNode> = {
   up: <path d="m6.5 14.5 5.5-5.5 5.5 5.5" />,
   down: <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />,
   x: <path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8" />,
+  pulse: <path d="M3 12h4l2.5-7 4 14L16 12h5" />,
+  plug: (
+    <>
+      <path d="M9 3v5" />
+      <path d="M15 3v5" />
+      <path d="M6 8h12v3a6 6 0 0 1-12 0Z" />
+      <path d="M12 17v4" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
