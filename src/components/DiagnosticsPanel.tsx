@@ -352,9 +352,12 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
               key={r.key}
               className={`diag ${r.issues.length === 0 ? "is-pass" : ""}`}
               open={expanded}
-              onToggle={e =>
-                setOpenMap(m => ({ ...m, [r.key]: (e.currentTarget as HTMLDetailsElement).open }))
-              }
+              onToggle={e => {
+                // 必须在事件回调里同步取值：updater 是延迟执行的，
+                // 那时候 e.currentTarget 已被 React 置空。
+                const isOpen = e.currentTarget.open;
+                setOpenMap(m => ({ ...m, [r.key]: isOpen }));
+              }}
             >
               <summary>
                 <span className={`diag-dot ${r.passed ? "ok" : "bad"}`} />

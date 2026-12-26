@@ -26,8 +26,10 @@ import { LorebookPanel } from "./components/LorebookPanel";
 import { ToolboxPanel } from "./components/ToolboxPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { StatsPanel } from "./components/StatsPanel";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
 import { loadSettings, saveSettings } from "./ai/settings";
+import { buildProject, isProjectText, readProject } from "./io/project";
 import type { AiSettings } from "./ai/settings";
 import { Icon, type IconName } from "./components/ui";
 
@@ -94,6 +96,7 @@ export default function App() {
     async (files: File[]) => {
       let ws = workspace;
       let nextTab: TabId = tab;
+      let pendingAi: AiSettings | null = null;
       const warns: string[] = [];
       try {
         setError(null);
@@ -110,7 +113,19 @@ export default function App() {
             nextTab = "identity";
           } else {
             const text = await fileToText(file);
-            if (looksLikeLorebook(text) && !isEmptyWs(ws)) {
+            if (isProjectText(text)) {
+              const proj = readProject(text);
+              if (proj) {
+                ws = proj.workspace;
+                if (proj.ai) pendingAi = proj.ai;
+                nextTab = "identity";
+                warns.push(
+                  proj.savedAt
+                    ? `已载入工程文件（保存于 ${proj.savedAt.slice(0, 10)}）`
+                    : "已载入工程文件",
+                );
+              }
+            } else if (looksLikeLorebook(text) && !isEmptyWs(ws)) {
               ws = mergeLorebookJson(text, ws).workspace;
               nextTab = "lorebook";
             } else {
@@ -122,6 +137,7 @@ export default function App() {
           }
         }
         replaceWorkspace(ws, warns);
+        if (pendingAi) setAi(pendingAi);
         setTab(nextTab);
       } catch (e) {
         setError((e as Error).message);
@@ -229,6 +245,11 @@ export default function App() {
       ...collectLorebookFiles(baseName),
     ];
     await downloadBundle(`${baseName}-variants`, files);
+  };
+
+  const exportProject = () => {
+    const baseName = safeFilename(workspace.characterName || "project");
+    downloadJson(`${baseName}.trb-project.json`, buildProject(workspace, ai));
   };
 
   const exportLorebook = (idx: number) => {
@@ -405,6 +426,9 @@ export default function App() {
                   批量导出 {altCount + 1} 个开场白版本
                 </button>
               )}
+              <button className="btn block" onClick={exportProject} title="存成工程文件，以后拖回来能接着改">
+                导出工程文件
+              </button>
               <button className="btn block ghost" onClick={openPicker}>
                 <Icon name="import" size={15} />
                 导入 / 追加文件
@@ -412,7 +436,9 @@ export default function App() {
             </div>
           </aside>
 
-          <main className="stage">{renderPanel()}</main>
+          <main className="stage">
+            <ErrorBoundary key={tab}>{renderPanel()}</ErrorBoundary>
+          </main>
         </div>
       )}
 
@@ -432,7 +458,7 @@ function Welcome({ onPickClick }: { onPickClick: () => void }) {
         <span className="welcome-badge">桥</span>
         <h1>把角色卡拖进来</h1>
         <p className="welcome-sub">
-          支持 SillyTavern 的 PNG / JSON 角色卡，以及独立的 JSON 世界书。
+          支持 SillyTavern 的 PNG / JSON 角色卡、独立世界书，以及本软件导出的工程文件。
           <br />
           全部在你的浏览器里处理，不会上传到任何地方。
         </p>
