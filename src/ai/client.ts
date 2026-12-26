@@ -74,6 +74,42 @@ async function apiFetch(p: AiProvider, url: string, init: RequestInit): Promise<
   }
 }
 
+
+// ============================================================
+// 多模态：把图片塞进各家的消息格式
+// ============================================================
+
+function openAIContent(m: ChatMessage): unknown {
+  if (!m.images || m.images.length === 0) return m.content;
+  return [
+    { type: "text", text: m.content },
+    ...m.images.map(img => ({
+      type: "image_url",
+      image_url: { url: `data:${img.mime};base64,${img.data}` },
+    })),
+  ];
+}
+
+function claudeContent(m: ChatMessage): unknown {
+  if (!m.images || m.images.length === 0) return m.content;
+  return [
+    ...m.images.map(img => ({
+      type: "image",
+      source: { type: "base64", media_type: img.mime, data: img.data },
+    })),
+    { type: "text", text: m.content },
+  ];
+}
+
+function geminiParts(m: ChatMessage): unknown[] {
+  return [
+    { text: m.content },
+    ...(m.images ?? []).map(img => ({
+      inline_data: { mime_type: img.mime, data: img.data },
+    })),
+  ];
+}
+
 // ============================================================
 // SSE
 // ============================================================
@@ -122,7 +158,7 @@ async function streamOpenAI(
     headers: { "Content-Type": "application/json", ...authHeaders(p) },
     body: JSON.stringify({
       model: p.model,
-      messages: messages.map(m => ({ role: m.role, content: m.content })),
+      messages: messages.map(m => ({ role: m.role, content: openAIContent(m) })),
       temperature,
       max_tokens: maxTokens,
       stream: true,
@@ -169,7 +205,7 @@ async function streamClaude(
     max_tokens: maxTokens,
     temperature,
     stream: true,
-    messages: rest.map(m => ({ role: m.role, content: m.content })),
+    messages: rest.map(m => ({ role: m.role, content: claudeContent(m) })),
   };
   if (system) body.system = system.content;
 
@@ -213,14 +249,14 @@ async function streamGemini(
 ): Promise<string> {
   const base = p.baseUrl.replace(/\/+$/, "");
   let systemInstruction: string | null = null;
-  const contents: { role: string; parts: { text: string }[] }[] = [];
+  const contents: { role: string; parts: unknown[] }[] = [];
 
   for (const m of messages) {
     if (m.role === "system") systemInstruction = m.content;
     else
       contents.push({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }],
+        parts: geminiParts(m),
       });
   }
 
@@ -269,7 +305,7 @@ async function callOpenAI(p: AiProvider, messages: ChatMessage[], temperature: n
     headers: { "Content-Type": "application/json", ...authHeaders(p) },
     body: JSON.stringify({
       model: p.model,
-      messages: messages.map(m => ({ role: m.role, content: m.content })),
+      messages: messages.map(m => ({ role: m.role, content: openAIContent(m) })),
       temperature,
       max_tokens: maxTokens,
     }),
@@ -289,7 +325,7 @@ async function callClaude(p: AiProvider, messages: ChatMessage[], temperature: n
     model: p.model,
     max_tokens: maxTokens,
     temperature,
-    messages: rest.map(m => ({ role: m.role, content: m.content })),
+    messages: rest.map(m => ({ role: m.role, content: claudeContent(m) })),
   };
   if (system) body.system = system.content;
 
@@ -313,13 +349,13 @@ async function callClaude(p: AiProvider, messages: ChatMessage[], temperature: n
 async function callGemini(p: AiProvider, messages: ChatMessage[], temperature: number, maxTokens: number) {
   const base = p.baseUrl.replace(/\/+$/, "");
   let systemInstruction: string | null = null;
-  const contents: { role: string; parts: { text: string }[] }[] = [];
+  const contents: { role: string; parts: unknown[] }[] = [];
   for (const m of messages) {
     if (m.role === "system") systemInstruction = m.content;
     else
       contents.push({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }],
+        parts: geminiParts(m),
       });
   }
   const body: Record<string, unknown> = {

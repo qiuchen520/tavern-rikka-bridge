@@ -14,7 +14,14 @@ export interface AiProvider {
   enabled: boolean;
 }
 
+export interface ChatImage {
+  mime: string;
+  /** base64（不带 data: 前缀） */
+  data: string;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  images?: ChatImage[];
 }

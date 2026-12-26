@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dispatch } from "react";
 import type { WorkspaceState } from "../types/model";
 import type { WorkspaceAction } from "../state/reducer";
 import type { AiSettings } from "../ai/settings";
 import { activeProvider } from "../ai/settings";
-import { parseChecklist, revertDiffs, runChecklist } from "../ai/checklist";
+import { extractItemsFromImages, parseChecklist, revertDiffs, runChecklist } from "../ai/checklist";
 import type { ChecklistRun } from "../ai/checklist";
+import type { ChatImage } from "../ai/types";
+import { readImageFiles } from "../utils/image";
 import { toast } from "../ui/toast";
 import { Help, Icon } from "./ui";
 import { DiffView } from "./DiffView";
@@ -35,6 +37,8 @@ export function ChecklistPanel({ workspace, dispatch, ai, onOpenAiSettings }: Pr
   const [results, setResults] = useState<ChecklistRun[]>([]);
   const [openDiff, setOpenDiff] = useState<Record<number, boolean>>({});
   const [undo, setUndo] = useState<WorkspaceState[]>([]);
+  const [images, setImages] = useState<ChatImage[]>([]);
+  const imgRef = useRef<HTMLInputElement>(null);
 
   const provider = activeProvider(ai);
 
@@ -47,6 +51,42 @@ export function ChecklistPanel({ workspace, dispatch, ai, onOpenAiSettings }: Pr
   }, [text]);
 
   const items = parseChecklist(text);
+
+  const addImages = async (files: FileList | File[]) => {
+    try {
+      const got = await readImageFiles(files);
+      if (got.length === 0) return;
+      setImages(list => [...list, ...got].slice(0, 6));
+    } catch (e) {
+      setError("读不了这张图：" + (e as Error).message);
+    }
+  };
+
+  const recognize = async () => {
+    if (busy) return;
+    if (!provider) {
+      setError("还没配置 AI 接口，先去「AI 设置」填一个。");
+      return;
+    }
+    if (images.length === 0) {
+      setError("先上传清单截图。");
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    setProgress("正在识别图片里的清单…");
+    try {
+      const got = await extractItemsFromImages(provider, images);
+      setText(t => ((t.trim() ? t.trim() + "\n" : "") + got.join("\n")));
+      setImages([]);
+      toast(`从图片里认出 ${got.length} 条`, "ok");
+    } catch (e) {
+      setError("识别失败：" + (e as Error).message);
+    } finally {
+      setBusy(false);
+      setProgress("");
+    }
+  };
 
   const start = async () => {
     if (busy) return;
@@ -176,6 +216,54 @@ export function ChecklistPanel({ workspace, dispatch, ai, onOpenAiSettings }: Pr
 
       <div className="card">
         <div className="card-head">
+          <span className="card-title">清单截图</span>
+          <span className="tag muted">最多 6 张</span>
+          <span className="spacer" />
+          <button className="btn sm" onClick={() => imgRef.current?.click()} disabled={busy}>
+            <Icon name="plus" size={14} />
+            上传图片
+          </button>
+          <button
+            className="btn sm primary"
+            onClick={() => void recognize()}
+            disabled={busy || images.length === 0}
+          >
+            识别成清单文字
+          </button>
+        </div>
+        <input
+          ref={imgRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={e => {
+            if (e.target.files) void addImages(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        {images.length === 0 ? (
+          <p className="empty-inline">把清单截图拖进来、粘贴到下面输入框里，或者点「上传图片」。</p>
+        ) : (
+          <div className="img-strip">
+            {images.map((img, i) => (
+              <div key={i} className="img-thumb">
+                <img src={`data:${img.mime};base64,${img.data}`} alt="" />
+                <button
+                  className="icon-btn"
+                  title="移除"
+                  onClick={() => setImages(l => l.filter((_, j) => j !== i))}
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-head">
           <span className="card-title">修改清单</span>
           <span className="tag muted">{items.length} 条</span>
           <span className="spacer" />
@@ -187,6 +275,13 @@ export function ChecklistPanel({ workspace, dispatch, ai, onOpenAiSettings }: Pr
           rows={10}
           value={text}
           onChange={e => setText(e.target.value)}
+          onPaste={e => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length > 0) {
+              e.preventDefault();
+              void addImages(files);
+            }
+          }}
           disabled={busy}
           placeholder={"一行一条，比如：\n1. 把 personality 精简成两行标签\n2. 开场白太干，加个雨夜氛围\n3. 世界书里的「系统」关键词太通用，换掉\n4. 把 description 里那段对话示例搬到 mes_example"}
         />

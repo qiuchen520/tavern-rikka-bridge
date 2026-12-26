@@ -1,4 +1,4 @@
-import type { AiProvider, ChatMessage } from "./types";
+import type { AiProvider, ChatImage, ChatMessage } from "./types";
 import { chat, extractJson } from "./client";
 import type { WorkspaceState } from "../types/model";
 import { buildCardContext } from "./generate";
@@ -111,13 +111,14 @@ export async function sendChat(
   ws: WorkspaceState,
   history: ChatTurn[],
   userText: string,
+  images?: ChatImage[],
 ): Promise<{ text: string; edits: ChatEdit[] }> {
   const messages: ChatMessage[] = [{ role: "system", content: buildSystemPrompt(ws) }];
 
   for (const turn of history.slice(-12)) {
     messages.push({ role: turn.role, content: turn.content });
   }
-  messages.push({ role: "user", content: userText });
+  messages.push({ role: "user", content: userText, images });
 
   const raw = await chat(provider, messages, { temperature: 0.8, label: "AI 助手 · 柚溪" });
   return parseReply(raw, ws);

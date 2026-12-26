@@ -6,6 +6,8 @@ import type { AiSettings } from "../ai/settings";
 import { activeProvider } from "../ai/settings";
 import { applyChatEdit, currentTextFor, sendChat } from "../ai/chat";
 import type { ChatEdit, ChatTurn } from "../ai/chat";
+import type { ChatImage } from "../ai/types";
+import { readImageFiles } from "../utils/image";
 import { toast } from "../ui/toast";
 import { Help, Icon } from "./ui";
 import { DiffView } from "./DiffView";
@@ -46,6 +48,8 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
   const [applied, setApplied] = useState<Record<string, AppliedInfo>>({});
   const [viewing, setViewing] = useState<Record<string, boolean>>({});
   const [undo, setUndo] = useState<WorkspaceState[]>([]);
+  const [images, setImages] = useState<ChatImage[]>([]);
+  const imgRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
   const provider = activeProvider(ai);
@@ -63,8 +67,18 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     if (el) el.scrollTop = el.scrollHeight;
   }, [turns, busy]);
 
+  const addImages = async (files: FileList | File[]) => {
+    try {
+      const got = await readImageFiles(files);
+      if (got.length === 0) return;
+      setImages(list => [...list, ...got].slice(0, 4));
+    } catch (e) {
+      setError("读不了这张图：" + (e as Error).message);
+    }
+  };
+
   const send = async () => {
-    const text = input.trim();
+    const text = input.trim() || (images.length > 0 ? "看看这张图。" : "");
     if (!text || busy) return;
     if (!provider) {
       setError("还没配置 AI 接口，先去「AI 设置」填一个。");
@@ -73,12 +87,17 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
 
     setError(null);
     const history = turns;
+    const sentImages = images;
     setInput("");
-    setTurns([...history, { role: "user", content: text }]);
+    setImages([]);
+    setTurns([
+      ...history,
+      { role: "user", content: sentImages.length > 0 ? `${text}（附了 ${sentImages.length} 张图）` : text },
+    ]);
     setBusy(true);
 
     try {
-      const res = await sendChat(provider, workspace, history, text);
+      const res = await sendChat(provider, workspace, history, text, sentImages.length ? sentImages : undefined);
       setTurns(t => [...t, { role: "assistant", content: res.text, edits: res.edits }]);
     } catch (e) {
       setTurns(t => [
@@ -272,11 +291,48 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
         )}
       </div>
 
+      <div className="chat-attach">
+          <input
+            ref={imgRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={e => {
+              if (e.target.files) void addImages(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button className="btn sm" onClick={() => imgRef.current?.click()} disabled={busy}>
+            <Icon name="plus" size={13} />
+            图片
+          </button>
+          {images.map((img, i) => (
+            <div key={i} className="img-thumb sm">
+              <img src={`data:${img.mime};base64,${img.data}`} alt="" />
+              <button
+                className="icon-btn"
+                title="移除"
+                onClick={() => setImages(l => l.filter((_, j) => j !== i))}
+              >
+                <Icon name="x" size={11} />
+              </button>
+            </div>
+          ))}
+      </div>
+
       <div className="chat-input">
         <textarea
           rows={2}
           value={input}
           onChange={e => setInput(e.target.value)}
+          onPaste={e => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length > 0) {
+              e.preventDefault();
+              void addImages(files);
+            }
+          }}
           onKeyDown={e => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
@@ -288,7 +344,7 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
         <button
           className="btn primary"
           onClick={() => void send()}
-          disabled={busy || !input.trim()}
+          disabled={busy || (!input.trim() && images.length === 0)}
         >
           {busy ? "…" : "发送"}
         </button>

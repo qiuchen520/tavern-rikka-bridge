@@ -1,4 +1,4 @@
-import type { AiProvider } from "./types";
+import type { AiProvider, ChatImage } from "./types";
 import { chat, extractJson, JSON_QUOTE_RULE } from "./client";
 import type { WorkspaceState } from "../types/model";
 import { applyChatEdit, currentTextFor } from "./chat";
@@ -201,4 +201,41 @@ export function revertDiffs(ws: WorkspaceState, diffs: ChecklistDiff[]): Workspa
     }
   }
   return cur;
+}
+
+// ============================================================
+// 从图片里读清单
+// ============================================================
+
+export async function extractItemsFromImages(
+  provider: AiProvider,
+  images: ChatImage[],
+): Promise<string[]> {
+  if (images.length === 0) throw new Error("没有图片");
+
+  const raw = await chat(
+    provider,
+    [
+      { role: "system", content: "你负责把图片里的清单誊写下来，只输出 JSON 字符串数组。" },
+      {
+        role: "user",
+        content:
+          "这些是我要改的内容清单的截图。请把里面每一条逐行抄下来：一行一条，不要改写、不要合并、不要漏。\n" +
+          "只输出 JSON 字符串数组，例如 [\"把 personality 精简成两行\",\"开场白加个雨夜氛围\"]",
+        images,
+      },
+    ],
+    { temperature: 0.1, label: "识别图片清单" },
+  );
+
+  const parsed = extractJson<string[]>(raw);
+  if (Array.isArray(parsed)) {
+    return parsed.map(String).map(t => t.trim()).filter(Boolean);
+  }
+
+  // 模型没给 JSON 就按行硬拆
+  return raw
+    .split(/\r?\n/)
+    .map(l => l.replace(/^\s*(?:[-*•·]|\d+[.、)])\s*/, "").trim())
+    .filter(l => l.length >= 2);
 }
