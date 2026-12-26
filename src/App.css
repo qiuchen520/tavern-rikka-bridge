@@ -1822,8 +1822,8 @@ input[type="number"] {
 
 .toaster {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  right: 22px;
+  bottom: 86px;
   z-index: 300;
   display: flex;
   flex-direction: column;
@@ -1956,4 +1956,176 @@ input[type="number"] {
 .dl-text {
   flex: 1;
   min-width: 0;
+}
+
+/* ============================================================
+   AI 小球（实时看它在说什么 / 想什么）
+   ============================================================ */
+
+.orb {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 250;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transition: transform 0.15s, border-color 0.15s;
+}
+
+.orb:hover {
+  transform: scale(1.06);
+  border-color: var(--accent);
+}
+
+.orb-core {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  transition: background 0.2s;
+}
+
+.orb.is-running .orb-core {
+  background: var(--green);
+}
+
+.orb-pulse {
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 2px solid var(--green);
+  animation: orb-ping 1.3s ease-out infinite;
+}
+
+@keyframes orb-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+.orb-panel {
+  position: fixed;
+  right: 22px;
+  bottom: 78px;
+  z-index: 251;
+  width: min(400px, calc(100vw - 44px));
+  max-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.orb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.orb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.orb-dot.running {
+  background: var(--green);
+  animation: orb-blink 1s ease-in-out infinite;
+}
+
+.orb-dot.done {
+  background: var(--accent);
+}
+
+.orb-dot.error {
+  background: var(--red);
+}
+
+@keyframes orb-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.orb-time {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.orb-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.orb-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 20px 0;
+}
+
+.orb-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.orb-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+}
+
+.orb-pre {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.orb-pre.think {
+  background: var(--amber-soft);
+  border-color: transparent;
+  color: var(--amber);
+  font-style: italic;
+}
+
+.orb-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
 }

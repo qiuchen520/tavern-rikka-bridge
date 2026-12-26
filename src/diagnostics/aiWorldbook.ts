@@ -104,7 +104,7 @@ ${lines}
       { role: "system", content: "你是世界书设计专家，专门查重复和关键词冲突。" + JSON_QUOTE_RULE },
       { role: "user", content: prompt },
     ],
-    { temperature: 0.3 },
+    { temperature: 0.3, label: "AI 世界书体检" },
   );
 
   const parsed = extractJson<RawFinding[]>(raw);
@@ -212,7 +212,7 @@ ${suggestion || "保留所有有用的信息，去掉重复的表述"}
       { role: "system", content: "你是世界书编辑，负责把重复条目合并成一条。" + JSON_QUOTE_RULE },
       { role: "user", content: prompt },
     ],
-    { temperature: 0.4 },
+    { temperature: 0.4, label: "AI 合并条目" },
   );
 
   const parsed = extractJson<Partial<MergedEntry>>(raw);
@@ -264,7 +264,7 @@ ${suggestion || "换成更精确的词"}
       { role: "system", content: "你是世界书关键词设计专家，只输出 JSON 数组。" + JSON_QUOTE_RULE },
       { role: "user", content: prompt },
     ],
-    { temperature: 0.4 },
+    { temperature: 0.4, label: "AI 重设关键词" },
   );
 
   const parsed = extractJson<string[]>(raw);

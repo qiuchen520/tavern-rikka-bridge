@@ -85,7 +85,7 @@ ${extra ? "- 额外要求：" + extra : ""}
   const out = await chat(provider, [
     { role: "system", content: "你是角色卡开场白撰写专家，直接输出开场白，不要解释。" },
     { role: "user", content: prompt },
-  ], { temperature: 0.85 });
+  ], { temperature: 0.85, label: "生成开场白" });
   return out.trim();
 }
 
@@ -133,7 +133,7 @@ ${current.trim() || "（空）"}
   const out = await chat(provider, [
     { role: "system", content: "你是角色卡撰写专家，直接输出正文内容，不要任何说明。" },
     { role: "user", content: prompt },
-  ], { temperature: 0.8 });
+  ], { temperature: 0.8, label: "AI 扩写设定" });
   return out.trim();
 }
 
@@ -174,7 +174,7 @@ ${topic || "挑最缺的：地点、组织、人物关系、规则设定、物�
   const raw = await chat(provider, [
     { role: "system", content: "你是世界书设计专家。只输出 JSON 数组。" },
     { role: "user", content: prompt },
-  ], { temperature: 0.8 });
+  ], { temperature: 0.8, label: "AI 生成世界书条目" });
 
   const parsed = extractJson<GenEntry[]>(raw);
   if (!Array.isArray(parsed)) throw new Error("模型返回的不是 JSON 数组，换一次试试");

@@ -3,6 +3,7 @@ import type { LorebookEntry, WorkspaceState } from "../types/model";
 import type { Issue } from "./types";
 import { aiRewrite, applyAiText, targetLabel, targetText } from "./aiChecks";
 import { aiMergeEntries, aiSuggestKeys, allKeysOf } from "./aiWorldbook";
+import { aiMoveContent } from "./aiStructure";
 
 export interface ResolvedAiIssue {
   ws: WorkspaceState;
@@ -18,6 +19,12 @@ export function originalFor(ws: WorkspaceState, issue: Issue): string {
 
   const op = issue.aiOp;
   if (!op) return "";
+
+  // 搬移类：看的是源设定块
+  if (op.kind === "move") {
+    const b = ws.systemPromptBlocks.find(x => x.id === op.fromBlockId);
+    return b ? b.content : "";
+  }
 
   const lb = ws.lorebooks.find(l => l.id === op.lorebookId);
   if (!lb) return "";
@@ -81,10 +88,50 @@ export async function resolveAiIssue(
   const op = issue.aiOp;
   if (!op) return null;
 
+  // 2) 把放错字段的内容搬到另一个字段
+  if (op.kind === "move") {
+    const fromBlock = ws.systemPromptBlocks.find(b => b.id === op.fromBlockId);
+    if (!fromBlock) return null;
+    const toExisting = ws.systemPromptBlocks.find(b => b.key === op.toKey);
+
+    const moved = await aiMoveContent(
+      provider,
+      fromBlock.label || op.fromKey,
+      op.toKey,
+      fromBlock.content,
+      toExisting?.content ?? "",
+      op.problem,
+      op.suggestion,
+    );
+
+    const nextBlocks = ws.systemPromptBlocks.map(b =>
+      b.id === fromBlock.id ? { ...b, content: moved.from } : b,
+    );
+    const target = nextBlocks.find(b => b.key === op.toKey);
+    const withTarget = target
+      ? nextBlocks.map(b => (b.key === op.toKey ? { ...b, content: moved.to } : b))
+      : [
+          ...nextBlocks,
+          {
+            id: `${op.toKey}-${Date.now().toString(36)}`,
+            key: op.toKey,
+            label: op.toKey,
+            content: moved.to,
+            enabled: true,
+          },
+        ];
+
+    return {
+      ws: { ...ws, systemPromptBlocks: withTarget },
+      preview: moved.to,
+      label: `把「${fromBlock.label || op.fromKey}」的内容搬到「${op.toKey}」`,
+    };
+  }
+
   const lb = ws.lorebooks.find(l => l.id === op.lorebookId);
   if (!lb) return null;
 
-  // 2) 合并重复条目
+  // 3) 合并重复条目
   if (op.kind === "merge") {
     const entries = op.entryIds
       .map(id => lb.entries.find(e => e.id === id))
@@ -99,7 +146,7 @@ export async function resolveAiIssue(
     };
   }
 
-  // 3) 重设关键词
+  // 4) 重设关键词
   const entry = lb.entries.find(e => e.id === op.entryId);
   if (!entry) return null;
 

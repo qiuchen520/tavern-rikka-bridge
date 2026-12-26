@@ -8,6 +8,7 @@ import { runRuleChecks } from "../diagnostics/checks";
 import { applyAllFixes, applyFix } from "../diagnostics/fixes";
 import { aiConsistencyCheck } from "../diagnostics/aiChecks";
 import { aiWorldbookCheck } from "../diagnostics/aiWorldbook";
+import { aiStructureCheck } from "../diagnostics/aiStructure";
 import { originalFor, resolveAiIssue } from "../diagnostics/aiResolve";
 import { countBySeverity, scoreOf } from "../diagnostics/types";
 import type { CheckResult, Issue } from "../diagnostics/types";
@@ -129,6 +130,13 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
       errs.push("世界书：" + (e as Error).message);
     }
 
+    setAiStage("结构归位");
+    try {
+      out.push(await aiStructureCheck(provider, workspace));
+    } catch (e) {
+      errs.push("结构归位：" + (e as Error).message);
+    }
+
     setAiResults(out);
     if (errs.length > 0) setError("AI 体检部分失败 —— " + errs.join("；"));
     setAiStage("");
@@ -208,8 +216,10 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
           const r1 = await aiConsistencyCheck(provider, cur);
           setAiStage("世界书");
           const r2 = await aiWorldbookCheck(provider, cur);
-          seed = r1.issues.concat(r2.issues);
-          setAiResults([r1, r2]);
+          setAiStage("结构归位");
+          const r3 = await aiStructureCheck(provider, cur);
+          seed = r1.issues.concat(r2.issues, r3.issues);
+          setAiResults([r1, r2, r3]);
         } catch (e) {
           setError("AI 体检失败，这次只跑规则修复：" + (e as Error).message);
         } finally {
@@ -291,8 +301,9 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
               「一键修复」只处理能安全自动改的——比如优先级统一成 100、把没关键词的空条目改成常驻。
               <br />
               <br />
-              「AI 深度体检」跑两项：① 角色四大字段有没有自相矛盾 ② 世界书里有没有重复条目、
-              关键词打架、拆得太碎该合并的。
+              「AI 深度体检」跑三项：① 角色四大字段有没有自相矛盾 ② 世界书里有没有重复条目、
+              关键词打架、拆得太碎该合并的 ③ 内容有没有放错字段（比如 personality 本该是短短的便利贴，
+              却塞进了整段世界观——这种会给出「搬移」方案）。
               <br />
               <br />
               「自动迭代」= 规则修复 + AI 修复反复跑，直到问题清干净或者不再变化（最多 6 轮、8 次 AI）。
@@ -441,7 +452,9 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
                             ? "AI 合并"
                             : issue.aiOp?.kind === "rekey"
                               ? "AI 换关键词"
-                              : "AI 改写"}
+                              : issue.aiOp?.kind === "move"
+                                ? "AI 搬移"
+                                : "AI 改写"}
                         </button>
                       )}
                     </div>
@@ -460,7 +473,9 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
               ? `AI 合并 · ${modal.issue.location ?? ""}`
               : modal.issue.aiOp?.kind === "rekey"
                 ? `AI 换关键词 · ${modal.issue.location ?? ""}`
-                : `AI 改写 · ${modal.issue.ai ? modal.issue.location ?? "" : ""}`
+                : modal.issue.aiOp?.kind === "move"
+                  ? `AI 搬移 · ${modal.issue.location ?? ""}`
+                  : `AI 改写 · ${modal.issue.ai ? modal.issue.location ?? "" : ""}`
           }
           original={modal.original}
           rewritten={modal.preview}

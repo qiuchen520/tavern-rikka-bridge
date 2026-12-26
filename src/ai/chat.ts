@@ -119,7 +119,7 @@ export async function sendChat(
   }
   messages.push({ role: "user", content: userText });
 
-  const raw = await chat(provider, messages, { temperature: 0.8 });
+  const raw = await chat(provider, messages, { temperature: 0.8, label: "AI 助手 · 柚溪" });
   return parseReply(raw, ws);
 }
 

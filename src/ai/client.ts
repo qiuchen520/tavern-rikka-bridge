@@ -1,8 +1,13 @@
 import type { AiProvider, ChatMessage } from "./types";
+import { beginActivity, endActivity, pushDelta } from "../ui/aiFeed";
 
 export interface ChatOptions {
   temperature?: number;
   maxTokens?: number;
+  /** 右下角小球里显示的任务名 */
+  label?: string;
+  /** 传 false 就退回普通请求（不走流式） */
+  stream?: boolean;
 }
 
 /** 按模型名估一个输出上限，避免每次都顶到服务端限额。 */
@@ -47,28 +52,195 @@ function authHeaders(p: AiProvider): Record<string, string> {
   return { Authorization: `Bearer ${p.apiKey}` };
 }
 
-export async function chat(
-  provider: AiProvider,
-  messages: ChatMessage[],
-  opts: ChatOptions = {},
-): Promise<string> {
-  if (!canUseProvider(provider)) throw new Error("AI 服务商未配置完整（需要 baseUrl + model + apiKey）");
+// ============================================================
+// SSE
+// ============================================================
 
-  const temperature = opts.temperature ?? provider.temperature ?? 0.7;
-  const cap = providerMaxTokens(provider);
-  const maxTokens = Math.min(opts.maxTokens ?? cap, cap);
+async function readSSE(res: Response, onData: (data: string) => void): Promise<void> {
+  if (!res.body) throw new Error("没有响应体，无法流式读取");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
 
-  if (provider.type === "claude") return callClaude(provider, messages, temperature, maxTokens);
-  if (provider.type === "gemini") return callGemini(provider, messages, temperature, maxTokens);
-  return callOpenAI(provider, messages, temperature, maxTokens);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("data:")) onData(line.slice(5).trim());
+    }
+  }
+  const tail = buf.trim();
+  if (tail.startsWith("data:")) onData(tail.slice(5).trim());
 }
 
-async function callOpenAI(
+// ============================================================
+// 三家流式
+// ============================================================
+
+interface Sink {
+  text: (t: string) => void;
+  think: (t: string) => void;
+}
+
+async function streamOpenAI(
   p: AiProvider,
   messages: ChatMessage[],
   temperature: number,
   maxTokens: number,
+  sink: Sink,
 ): Promise<string> {
+  const base = p.baseUrl.replace(/\/+$/, "");
+  const res = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(p) },
+    body: JSON.stringify({
+      model: p.model,
+      messages: messages.map(m => ({ role: m.role, content: m.content })),
+      temperature,
+      max_tokens: maxTokens,
+      stream: true,
+    }),
+  });
+  if (!res.ok) throw new Error(`OpenAI 接口错误 (${res.status}): ${(await res.text()).slice(0, 300)}`);
+
+  let full = "";
+  await readSSE(res, data => {
+    if (data === "[DONE]") return;
+    let j: {
+      choices?: { delta?: { content?: string; reasoning_content?: string; reasoning?: string } }[];
+    };
+    try {
+      j = JSON.parse(data);
+    } catch {
+      return;
+    }
+    const d = j.choices?.[0]?.delta;
+    if (!d) return;
+    const think = d.reasoning_content ?? d.reasoning;
+    if (typeof think === "string" && think) sink.think(think);
+    if (typeof d.content === "string" && d.content) {
+      full += d.content;
+      sink.text(d.content);
+    }
+  });
+  return full;
+}
+
+async function streamClaude(
+  p: AiProvider,
+  messages: ChatMessage[],
+  temperature: number,
+  maxTokens: number,
+  sink: Sink,
+): Promise<string> {
+  const base = p.baseUrl.replace(/\/+$/, "");
+  const system = messages.find(m => m.role === "system");
+  const rest = messages.filter(m => m.role !== "system");
+
+  const body: Record<string, unknown> = {
+    model: p.model,
+    max_tokens: maxTokens,
+    temperature,
+    stream: true,
+    messages: rest.map(m => ({ role: m.role, content: m.content })),
+  };
+  if (system) body.system = system.content;
+
+  const res = await fetch(`${base}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(p),
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Claude 接口错误 (${res.status}): ${(await res.text()).slice(0, 300)}`);
+
+  let full = "";
+  await readSSE(res, data => {
+    let j: { type?: string; delta?: { type?: string; text?: string; thinking?: string } };
+    try {
+      j = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (j.type !== "content_block_delta" || !j.delta) return;
+    if (j.delta.type === "text_delta" && j.delta.text) {
+      full += j.delta.text;
+      sink.text(j.delta.text);
+    } else if (j.delta.type === "thinking_delta" && j.delta.thinking) {
+      sink.think(j.delta.thinking);
+    }
+  });
+  return full;
+}
+
+async function streamGemini(
+  p: AiProvider,
+  messages: ChatMessage[],
+  temperature: number,
+  maxTokens: number,
+  sink: Sink,
+): Promise<string> {
+  const base = p.baseUrl.replace(/\/+$/, "");
+  let systemInstruction: string | null = null;
+  const contents: { role: string; parts: { text: string }[] }[] = [];
+
+  for (const m of messages) {
+    if (m.role === "system") systemInstruction = m.content;
+    else
+      contents.push({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      });
+  }
+
+  const body: Record<string, unknown> = {
+    contents,
+    generationConfig: { temperature, maxOutputTokens: maxTokens },
+  };
+  if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
+
+  const res = await fetch(`${base}/v1beta/models/${p.model}:streamGenerateContent?alt=sse`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(p) },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Gemini 接口错误 (${res.status}): ${(await res.text()).slice(0, 300)}`);
+
+  let full = "";
+  await readSSE(res, data => {
+    let j: { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    try {
+      j = JSON.parse(data);
+    } catch {
+      return;
+    }
+    const parts = j.candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      if (typeof part.text !== "string" || !part.text) continue;
+      if (part.thought) sink.think(part.text);
+      else {
+        full += part.text;
+        sink.text(part.text);
+      }
+    }
+  });
+  return full;
+}
+
+// ============================================================
+// 非流式兜底
+// ============================================================
+
+async function callOpenAI(p: AiProvider, messages: ChatMessage[], temperature: number, maxTokens: number) {
   const base = p.baseUrl.replace(/\/+$/, "");
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
@@ -81,24 +253,16 @@ async function callOpenAI(
     }),
   });
   if (!res.ok) throw new Error(`OpenAI 接口错误 (${res.status}): ${(await res.text()).slice(0, 300)}`);
-  const data = (await res.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
+  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   const content = data.choices?.[0]?.message?.content;
   if (typeof content !== "string") throw new Error("返回格式异常：" + JSON.stringify(data).slice(0, 200));
   return content;
 }
 
-async function callClaude(
-  p: AiProvider,
-  messages: ChatMessage[],
-  temperature: number,
-  maxTokens: number,
-): Promise<string> {
+async function callClaude(p: AiProvider, messages: ChatMessage[], temperature: number, maxTokens: number) {
   const base = p.baseUrl.replace(/\/+$/, "");
   const system = messages.find(m => m.role === "system");
   const rest = messages.filter(m => m.role !== "system");
-
   const body: Record<string, unknown> = {
     model: p.model,
     max_tokens: maxTokens,
@@ -124,27 +288,18 @@ async function callClaude(
   return blocks.map(b => b.text).join("");
 }
 
-async function callGemini(
-  p: AiProvider,
-  messages: ChatMessage[],
-  temperature: number,
-  maxTokens: number,
-): Promise<string> {
+async function callGemini(p: AiProvider, messages: ChatMessage[], temperature: number, maxTokens: number) {
   const base = p.baseUrl.replace(/\/+$/, "");
   let systemInstruction: string | null = null;
   const contents: { role: string; parts: { text: string }[] }[] = [];
-
   for (const m of messages) {
-    if (m.role === "system") {
-      systemInstruction = m.content;
-    } else {
+    if (m.role === "system") systemInstruction = m.content;
+    else
       contents.push({
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       });
-    }
   }
-
   const body: Record<string, unknown> = {
     contents,
     generationConfig: { temperature, maxOutputTokens: maxTokens },
@@ -163,6 +318,98 @@ async function callGemini(
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (typeof text !== "string") throw new Error("返回格式异常：" + JSON.stringify(data).slice(0, 200));
   return text;
+}
+
+async function chatOnce(
+  provider: AiProvider,
+  messages: ChatMessage[],
+  temperature: number,
+  maxTokens: number,
+  activityId: number,
+): Promise<string> {
+  let out: string;
+  if (provider.type === "claude") out = await callClaude(provider, messages, temperature, maxTokens);
+  else if (provider.type === "gemini") out = await callGemini(provider, messages, temperature, maxTokens);
+  else out = await callOpenAI(provider, messages, temperature, maxTokens);
+  if (out) pushDelta(activityId, "text", out);
+  return out;
+}
+
+// ============================================================
+// 对外
+// ============================================================
+
+function resolveParams(provider: AiProvider, opts: ChatOptions) {
+  const temperature = opts.temperature ?? provider.temperature ?? 0.7;
+  const cap = providerMaxTokens(provider);
+  const maxTokens = Math.min(opts.maxTokens ?? cap, cap);
+  return { temperature, maxTokens };
+}
+
+/** 流式调用：边收边推给右下角小球。 */
+export async function chatStream(
+  provider: AiProvider,
+  messages: ChatMessage[],
+  opts: ChatOptions = {},
+): Promise<string> {
+  if (!canUseProvider(provider)) throw new Error("AI 服务商未配置完整（需要 baseUrl + model + apiKey）");
+  const { temperature, maxTokens } = resolveParams(provider, opts);
+  const id = beginActivity(opts.label ?? "AI 调用");
+
+  const sink: Sink = {
+    text: t => pushDelta(id, "text", t),
+    think: t => pushDelta(id, "thinking", t),
+  };
+
+  try {
+    let out: string;
+    if (provider.type === "claude") out = await streamClaude(provider, messages, temperature, maxTokens, sink);
+    else if (provider.type === "gemini") out = await streamGemini(provider, messages, temperature, maxTokens, sink);
+    else out = await streamOpenAI(provider, messages, temperature, maxTokens, sink);
+    endActivity(id);
+    return out;
+  } catch (e) {
+    endActivity(id, (e as Error).message);
+    throw e;
+  }
+}
+
+/** 一次性拿完整结果。默认走流式（小球能看见），失败退回普通请求。 */
+export async function chat(
+  provider: AiProvider,
+  messages: ChatMessage[],
+  opts: ChatOptions = {},
+): Promise<string> {
+  if (!canUseProvider(provider)) throw new Error("AI 服务商未配置完整（需要 baseUrl + model + apiKey）");
+
+  if (opts.stream === false) {
+    const { temperature, maxTokens } = resolveParams(provider, opts);
+    const id = beginActivity(opts.label ?? "AI 调用");
+    try {
+      const out = await chatOnce(provider, messages, temperature, maxTokens, id);
+      endActivity(id);
+      return out;
+    } catch (e) {
+      endActivity(id, (e as Error).message);
+      throw e;
+    }
+  }
+
+  try {
+    return await chatStream(provider, messages, opts);
+  } catch (e) {
+    // 有的中转不支持流式 → 再试一次普通请求
+    const { temperature, maxTokens } = resolveParams(provider, opts);
+    const id = beginActivity(opts.label ?? "AI 调用（非流式）");
+    try {
+      const out = await chatOnce(provider, messages, temperature, maxTokens, id);
+      endActivity(id);
+      return out;
+    } catch {
+      endActivity(id, (e as Error).message);
+      throw e;
+    }
+  }
 }
 
 /** 去掉模型爱包的那层 ``` 围栏。 */

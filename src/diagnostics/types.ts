@@ -44,6 +44,15 @@ export type AiOp =
       entryId: string;
       problem: string;
       suggestion: string;
+    }
+  | {
+      /** 把放错字段的内容搬到另一个字段 */
+      kind: "move";
+      fromBlockId: string;
+      fromKey: string;
+      toKey: string;
+      problem: string;
+      suggestion: string;
     };
 
 export interface Issue {

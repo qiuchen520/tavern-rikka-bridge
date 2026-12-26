@@ -28,6 +28,7 @@ import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { StatsPanel } from "./components/StatsPanel";
 import { AiChatPanel } from "./components/AiChatPanel";
 import { Toaster } from "./components/Toaster";
+import { AiOrb } from "./components/AiOrb";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
 import { loadSettings, saveSettings } from "./ai/settings";
@@ -462,6 +463,7 @@ export default function App() {
       )}
 
       <Toaster />
+      <AiOrb />
     </div>
   );
 }

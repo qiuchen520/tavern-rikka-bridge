@@ -141,7 +141,7 @@ ${firstMes || "(空)"}
   const raw = await chat(provider, [
     { role: "system", content: sys },
     { role: "user", content: prompt },
-  ], { temperature: 0.3 });
+  ], { temperature: 0.3, label: "AI 角色一致性体检" });
 
   const parsed = extractJson<RawConflict[]>(raw);
   const list = Array.isArray(parsed) ? parsed : [];
@@ -213,7 +213,7 @@ ${suggestion || "修复上述问题"}
   const raw = await chat(provider, [
     { role: "system", content: sys },
     { role: "user", content: prompt },
-  ], { temperature: 0.6 });
+  ], { temperature: 0.6, label: "AI 改写" });
 
   return raw
     .replace(/^\s*```[a-zA-Z]*\s*\n?/, "")
