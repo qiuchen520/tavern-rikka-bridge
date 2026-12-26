@@ -52,7 +52,7 @@ const EDIT_RULES = `【你可以直接改这张卡】
 
 const BATCH = 6;
 
-function buildPrompt(ws: WorkspaceState, chunk: string[], startIndex: number): string {
+function buildPrompt(ws: WorkspaceState, chunk: string[]): string {
   const lines = chunk.map((t, i) => `${i}. ${t}`).join("\n");
   return `你是角色卡改写执行器。下面是一份修改清单里的 ${chunk.length} 条，请逐条执行。
 
@@ -101,7 +101,7 @@ export async function runChecklist(
         provider,
         [
           { role: "system", content: "你是角色卡改写执行器，只输出 JSON 数组。" + JSON_QUOTE_RULE },
-          { role: "user", content: buildPrompt(cur, chunk, start) },
+          { role: "user", content: buildPrompt(cur, chunk) },
         ],
         { temperature: 0.3, label: `清单执行 ${start + 1}-${start + chunk.length}` },
       );
