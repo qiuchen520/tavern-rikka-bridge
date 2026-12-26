@@ -60,7 +60,7 @@ export function LorebookPanel({ workspace, dispatch, onExport }: Props) {
       {workspace.lorebooks.length > 0 && (
         <div className="lb-layout">
           <aside className="lb-list">
-            {workspace.lorebooks.map((lb, idx) => (
+            {workspace.lorebooks.map(lb => (
               <button
                 key={lb.id}
                 className={`lb-item ${selected?.id === lb.id ? "active" : ""}`}
