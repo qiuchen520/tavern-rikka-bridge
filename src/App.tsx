@@ -27,6 +27,7 @@ import { ToolboxPanel } from "./components/ToolboxPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { StatsPanel } from "./components/StatsPanel";
 import { AiChatPanel } from "./components/AiChatPanel";
+import { ChecklistPanel } from "./components/ChecklistPanel";
 import { Toaster } from "./components/Toaster";
 import { AiOrb } from "./components/AiOrb";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -44,6 +45,7 @@ type TabId =
   | "diagnose"
   | "stats"
   | "chat"
+  | "checklist"
   | "preset"
   | "regex"
   | "toolbox"
@@ -59,6 +61,7 @@ const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[]
   { id: "diagnose", label: "诊断优化", icon: "pulse", group: "edit" },
   { id: "stats", label: "统计", icon: "chart", group: "edit" },
   { id: "chat", label: "AI 助手", icon: "assistant", group: "edit" },
+  { id: "checklist", label: "清单执行", icon: "check", group: "edit" },
   { id: "preset", label: "预设消息", icon: "layers", group: "adv" },
   { id: "regex", label: "替换规则", icon: "code", group: "adv" },
   { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
@@ -316,6 +319,15 @@ export default function App() {
         );
       case "stats":
         return <StatsPanel workspace={workspace} dispatch={dispatch} />;
+      case "checklist":
+        return (
+          <ChecklistPanel
+            workspace={workspace}
+            dispatch={dispatch}
+            ai={ai}
+            onOpenAiSettings={() => setTab("ai")}
+          />
+        );
       case "chat":
         return (
           <AiChatPanel

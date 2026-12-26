@@ -2199,3 +2199,83 @@ input[type="number"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ============================================================
+   清单执行
+   ============================================================ */
+
+.ck-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.ck-item.done {
+  border-left: 3px solid var(--green);
+}
+
+.ck-item.error {
+  border-left: 3px solid var(--red);
+}
+
+.ck-item.skip,
+.ck-item.manual {
+  border-left: 3px solid var(--border-strong);
+}
+
+.ck-item.is-reverted {
+  opacity: 0.55;
+}
+
+.ck-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ck-num {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.ck-text {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ck-summary {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+  padding-left: 28px;
+}
+
+.ck-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 28px;
+}
+
+.ck-diff {
+  padding-left: 28px;
+}
+
+.ck-diff-label {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  margin-bottom: 4px;
+}
