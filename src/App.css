@@ -2373,3 +2373,9 @@ input[type="number"] {
   border-radius: 4px;
   margin-top: 4px;
 }
+
+.export-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}

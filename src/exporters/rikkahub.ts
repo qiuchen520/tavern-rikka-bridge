@@ -42,6 +42,21 @@ function pickBlockContent(blocks: SystemPromptBlock[], key: string): string {
     .join("\n\n");
 }
 
+/** 合并后去掉重复段落（同样的段落只留第一次出现的）。 */
+function dedupeParagraphs(text: string): string {
+  const parts = text.split(/\n{2,}/);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of parts) {
+    const key = p.trim();
+    if (!key) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out.join("\n\n");
+}
+
 function buildMergedSystemPrompt(ws: WorkspaceState): string {
   // 把 description/personality/scenario/mes_example/creator_notes/post_history_instructions/depth_prompt
   // 一并塞进 system_prompt，因为 rikkahub 角色卡导入器只会把这 6 字段拼成 systemPrompt。
@@ -93,7 +108,7 @@ function buildMergedSystemPrompt(ws: WorkspaceState): string {
     }
   }
 
-  return parts.join("\n\n");
+  return dedupeParagraphs(parts.join("\n\n"));
 }
 
 function placementFromScope(scope: RegexScope): number[] {
@@ -362,4 +377,198 @@ export function buildAllCharacterCardVariants(ws: WorkspaceState): CardVariant[]
       greetingPreview: primary.slice(0, 60).replace(/\s+/g, " "),
     };
   });
+}
+
+// =====================================================================
+// 5. rikkahub 桥接格式（.rikka.json）
+//    同一份源数据，不经过 ST 字段名，直接把 rikkahub 要的东西摊平
+// =====================================================================
+
+export interface RikkaBridgeExport {
+  format: "rikkahub-bridge";
+  version: 1;
+  exportedAt: string;
+  assistant: {
+    name: string;
+    firstMes: string;
+    alternateGreetings: string[];
+    /** 合并后的系统提示词（rikkahub 真正会吃进去的那段） */
+    systemPrompt: string;
+    description: string;
+    personality: string;
+    scenario: string;
+    mesExample: string;
+    creatorNotes: string;
+    postHistoryInstructions: string;
+    creator: string;
+    characterVersion: string;
+    tags: string[];
+    regex: unknown[];
+  };
+  lorebooks: RikkaExportData<RikkaLorebook>[];
+}
+
+export function buildRikkaJson(ws: WorkspaceState): RikkaBridgeExport {
+  return {
+    format: "rikkahub-bridge",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    assistant: {
+      name: ws.characterName,
+      firstMes: ws.characterFirstMes,
+      alternateGreetings: [...ws.characterAlternateGreetings],
+      systemPrompt: buildMergedSystemPrompt(ws),
+      description: pickBlockContent(ws.systemPromptBlocks, "description"),
+      personality: pickBlockContent(ws.systemPromptBlocks, "personality"),
+      scenario: pickBlockContent(ws.systemPromptBlocks, "scenario"),
+      mesExample: pickBlockContent(ws.systemPromptBlocks, "mes_example"),
+      creatorNotes: pickBlockContent(ws.systemPromptBlocks, "creator_notes"),
+      postHistoryInstructions: pickBlockContent(ws.systemPromptBlocks, "post_history_instructions"),
+      creator: ws.characterCreator,
+      characterVersion: ws.characterVersion,
+      tags: [...ws.characterTags],
+      regex: buildRegexScripts(ws.regexEntries),
+    },
+    lorebooks: ws.lorebooks.map(buildLorebookExport),
+  };
+}
+
+// =====================================================================
+// 6. 导出后读回校验 —— 不过就不写文件
+// =====================================================================
+
+export interface ExportCheck {
+  ok: boolean;
+  errors: string[];
+}
+
+const KEYWORD_META_RE = /^\s*关键词\s*[\[【]/;
+
+function blockLabel(ws: WorkspaceState, key: string, label: string): string {
+  return `${label || key}`;
+}
+
+function checkNoMeta(tag: string, text: string, errors: string[]): void {
+  if (!text) return;
+  const firstLine = text.split("\n")[0] ?? "";
+  if (KEYWORD_META_RE.test(firstLine)) {
+    errors.push(`${tag} 的正文里混进了「关键词[...]」这种元信息`);
+  }
+}
+
+/** 每个启用的设定块，内容都得在导出文本里找得到（防截断）。 */
+function checkAllBlocksSurvived(ws: WorkspaceState, haystack: string, errors: string[]): void {
+  for (const b of ws.systemPromptBlocks) {
+    if (!b.enabled) continue;
+    const c = b.content.trim();
+    if (!c) continue;
+    if (!haystack.includes(c)) {
+      errors.push(`设定块「${blockLabel(ws, b.key, b.label)}」的内容在导出里找不到（可能被截断）`);
+    }
+  }
+}
+
+export function validateCardExport(card: CharacterCardExport, ws: WorkspaceState): ExportCheck {
+  const errors: string[] = [];
+
+  let back: CharacterCardExport;
+  try {
+    back = JSON.parse(JSON.stringify(card)) as CharacterCardExport;
+  } catch (e) {
+    return { ok: false, errors: ["读回失败：" + (e as Error).message] };
+  }
+
+  const d = back.data;
+
+  if (d.name !== ws.characterName) errors.push("name 对不上原卡");
+  if (d.first_mes !== ws.characterFirstMes) errors.push("first_mes 对不上原卡");
+  if ((d.alternate_greetings ?? []).length !== ws.characterAlternateGreetings.length) {
+    errors.push("备选开场白数量对不上原卡");
+  }
+  if (d.description !== pickBlockContent(ws.systemPromptBlocks, "description")) errors.push("description 内容不一致");
+  if (d.personality !== pickBlockContent(ws.systemPromptBlocks, "personality")) errors.push("personality 内容不一致");
+  if (d.scenario !== pickBlockContent(ws.systemPromptBlocks, "scenario")) errors.push("scenario 内容不一致");
+  if (d.mes_example !== pickBlockContent(ws.systemPromptBlocks, "mes_example")) errors.push("mes_example 内容不一致");
+
+  const haystack = [
+    d.description,
+    d.personality,
+    d.scenario,
+    d.mes_example,
+    d.system_prompt,
+    d.creator_notes,
+    d.post_history_instructions,
+  ].join("\n");
+  checkAllBlocksSurvived(ws, haystack, errors);
+
+  checkNoMeta("description", d.description, errors);
+  checkNoMeta("system_prompt", d.system_prompt, errors);
+
+  // 内嵌世界书
+  const lb0 = ws.lorebooks[0];
+  if (lb0) {
+    if (!d.character_book) {
+      errors.push("character_book 丢了");
+    } else {
+      if (d.character_book.entries.length !== lb0.entries.length) errors.push("character_book 条目数对不上");
+      d.character_book.entries.forEach((e, i) => {
+        const src = lb0.entries[i];
+        if (!src) return;
+        if (e.content !== src.content) errors.push(`条目「${src.name}」内容不一致`);
+        if ((e.keys ?? []).join(",") !== src.keys.join(",")) errors.push(`条目「${src.name}」关键词没写进 keys`);
+        checkNoMeta(`条目「${src.name}」`, e.content, errors);
+      });
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+export function validateRikkaExport(ri: RikkaBridgeExport, ws: WorkspaceState): ExportCheck {
+  const errors: string[] = [];
+
+  let back: RikkaBridgeExport;
+  try {
+    back = JSON.parse(JSON.stringify(ri)) as RikkaBridgeExport;
+  } catch (e) {
+    return { ok: false, errors: ["读回失败：" + (e as Error).message] };
+  }
+
+  const a = back.assistant;
+  if (a.name !== ws.characterName) errors.push("assistant.name 对不上原卡");
+  if (a.firstMes !== ws.characterFirstMes) errors.push("assistant.firstMes 对不上原卡");
+  if (a.systemPrompt !== buildMergedSystemPrompt(ws)) errors.push("systemPrompt 和源数据不一致");
+  if (a.alternateGreetings.length !== ws.characterAlternateGreetings.length) errors.push("备选开场白数量对不上");
+
+  const haystack = [
+    a.description,
+    a.personality,
+    a.scenario,
+    a.mesExample,
+    a.systemPrompt,
+    a.creatorNotes,
+    a.postHistoryInstructions,
+  ].join("\n");
+  checkAllBlocksSurvived(ws, haystack, errors);
+
+  checkNoMeta("systemPrompt", a.systemPrompt, errors);
+
+  if (back.lorebooks.length !== ws.lorebooks.length) errors.push("世界书数量对不上");
+
+  back.lorebooks.forEach((lbOut, i) => {
+    const src = ws.lorebooks[i];
+    if (!src) return;
+    if (lbOut.data.entries.length !== src.entries.length) errors.push(`《${src.name}》条目数对不上`);
+    lbOut.data.entries.forEach((e, j) => {
+      const s = src.entries[j];
+      if (!s) return;
+      if (e.content !== s.content) errors.push(`《${src.name}》条目「${s.name}」内容不一致`);
+      const want = [...s.keys, ...s.secondaryKeys];
+      if (e.keywords.join(",") !== want.join(",")) errors.push(`《${src.name}》条目「${s.name}」keywords 没写对`);
+      if (s.keys.length > 0 && e.keywords.length === 0) errors.push(`《${src.name}》条目「${s.name}」的关键词丢了`);
+      checkNoMeta(`《${src.name}》条目「${s.name}」`, e.content, errors);
+    });
+  });
+
+  return { ok: errors.length === 0, errors };
 }

@@ -13,7 +13,10 @@ import {
   buildAllCharacterCardVariants,
   buildCharacterCardJson,
   buildLorebookExport,
+  buildRikkaJson,
   downloadJson,
+  validateCardExport,
+  validateRikkaExport,
 } from "./exporters/rikkahub";
 import { emptyWorkspace, type WorkspaceState } from "./types/model";
 import { workspaceReducer } from "./state/reducer";
@@ -29,6 +32,7 @@ import { StatsPanel } from "./components/StatsPanel";
 import { AiChatPanel } from "./components/AiChatPanel";
 import { ChecklistPanel } from "./components/ChecklistPanel";
 import { Toaster } from "./components/Toaster";
+import { toast } from "./ui/toast";
 import { AiOrb } from "./components/AiOrb";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
@@ -235,14 +239,41 @@ export default function App() {
       content: buildLorebookExport(lb),
     }));
 
-  const exportCharacterCard = async () => {
-    const card = buildCharacterCardJson(workspace);
+  /**
+   * 导出（同一份源数据，两种格式）。
+   * 导出前读回校验，任何一项不过就不写文件。
+   */
+  const runExport = async (targets: ("card" | "rikka")[]) => {
     const baseName = safeFilename(workspace.characterName || "character");
-    const files = [
-      { name: `${baseName}.card.json`, content: card },
-      ...collectLorebookFiles(baseName),
-    ];
+    const files: { name: string; content: unknown }[] = [];
+    const errors: string[] = [];
+
+    if (targets.includes("card")) {
+      const card = buildCharacterCardJson(workspace);
+      const chk = validateCardExport(card, workspace);
+      if (!chk.ok) errors.push(...chk.errors.map(e => `[.card.json] ${e}`));
+      files.push({ name: `${baseName}.card.json`, content: card });
+      files.push(...collectLorebookFiles(baseName));
+    }
+
+    if (targets.includes("rikka")) {
+      const rikka = buildRikkaJson(workspace);
+      const chk = validateRikkaExport(rikka, workspace);
+      if (!chk.ok) errors.push(...chk.errors.map(e => `[.rikka.json] ${e}`));
+      files.push({ name: `${baseName}.rikka.json`, content: rikka });
+    }
+
+    if (errors.length > 0) {
+      const head = errors.slice(0, 4).join("；");
+      setError(
+        `导出校验没过，已中止（没写文件）：${head}${errors.length > 4 ? ` …… 共 ${errors.length} 条` : ""}`,
+      );
+      toast("导出校验没通过，已中止", "err");
+      return;
+    }
+
     await downloadBundle(baseName, files);
+    toast(`已导出：${files.map(f => f.name).join("、")}`.slice(0, 80), "ok");
   };
 
   const exportAllVariants = async () => {
@@ -443,10 +474,22 @@ export default function App() {
             </nav>
 
             <div className="rail-actions">
-              <button className="btn primary block" onClick={() => void exportCharacterCard()}>
+              <button
+                className="btn primary block"
+                onClick={() => void runExport(["card", "rikka"])}
+                title="同一份数据，同时导出 .card.json 和 .rikka.json"
+              >
                 <Icon name="export" size={15} />
-                导出给 rikkahub
+                导出（.card.json + .rikka.json）
               </button>
+              <div className="export-pair">
+                <button className="btn block sm" onClick={() => void runExport(["card"])}>
+                  只要 .card.json
+                </button>
+                <button className="btn block sm" onClick={() => void runExport(["rikka"])}>
+                  只要 .rikka.json
+                </button>
+              </div>
               {altCount > 0 && (
                 <button className="btn block" onClick={() => void exportAllVariants()}>
                   批量导出 {altCount + 1} 个开场白版本
