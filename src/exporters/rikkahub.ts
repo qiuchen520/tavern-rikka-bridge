@@ -444,7 +444,7 @@ export interface ExportCheck {
 
 const KEYWORD_META_RE = /^\s*关键词\s*[\[【]/;
 
-function blockLabel(ws: WorkspaceState, key: string, label: string): string {
+function blockLabel(key: string, label: string): string {
   return `${label || key}`;
 }
 
@@ -463,7 +463,7 @@ function checkAllBlocksSurvived(ws: WorkspaceState, haystack: string, errors: st
     const c = b.content.trim();
     if (!c) continue;
     if (!haystack.includes(c)) {
-      errors.push(`设定块「${blockLabel(ws, b.key, b.label)}」的内容在导出里找不到（可能被截断）`);
+      errors.push(`设定块「${blockLabel(b.key, b.label)}」的内容在导出里找不到（可能被截断）`);
     }
   }
 }
