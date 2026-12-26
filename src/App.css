@@ -2596,3 +2596,47 @@ input[type="number"] {
   gap: 6px;
   flex: 0 0 auto;
 }
+
+/* ---------- 聊天里的思考过程 ---------- */
+
+.chat-think {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  overflow: hidden;
+}
+
+.chat-think > summary {
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 11.5px;
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.chat-think > summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-think > summary::before {
+  content: "▸ ";
+}
+
+.chat-think[open] > summary::before {
+  content: "▾ ";
+}
+
+.chat-think > pre {
+  margin: 0;
+  padding: 0 10px 10px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--amber);
+  font-style: italic;
+}

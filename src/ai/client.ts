@@ -8,6 +8,8 @@ export interface ChatOptions {
   label?: string;
   /** 传 false 就退回普通请求（不走流式） */
   stream?: boolean;
+  /** 边收边回调：text = 正文，thinking = 思考 */
+  onDelta?: (kind: "text" | "thinking", chunk: string) => void;
 }
 
 /** 按模型名估一个输出上限，避免每次都顶到服务端限额。 */
@@ -415,8 +417,14 @@ export async function chatStream(
   const id = beginActivity(opts.label ?? "AI 调用", { model: provider.model, baseUrl: provider.baseUrl });
 
   const sink: Sink = {
-    text: t => pushDelta(id, "text", t),
-    think: t => pushDelta(id, "thinking", t),
+    text: t => {
+      pushDelta(id, "text", t);
+      opts.onDelta?.("text", t);
+    },
+    think: t => {
+      pushDelta(id, "thinking", t);
+      opts.onDelta?.("thinking", t);
+    },
   };
 
   try {

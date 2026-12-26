@@ -19,6 +19,8 @@ export interface ChatTurn {
   content: string;
   edits?: ChatEdit[];
   applied?: boolean;
+  /** 模型这次的深度思考（如果有） */
+  thinking?: string;
   /** 用户随这条消息发的图片（不落 localStorage） */
   images?: ChatImage[];
 }
@@ -138,7 +140,8 @@ export async function sendChat(
   history: ChatTurn[],
   userText: string,
   images?: ChatImage[],
-): Promise<{ text: string; edits: ChatEdit[] }> {
+  onDelta?: (kind: "text" | "thinking", chunk: string) => void,
+): Promise<{ text: string; edits: ChatEdit[]; thinking: string }> {
   const messages: ChatMessage[] = [{ role: "system", content: buildSystemPrompt(ws) }];
 
   for (const turn of history.slice(-12)) {
@@ -146,8 +149,17 @@ export async function sendChat(
   }
   messages.push({ role: "user", content: userText, images });
 
-  const raw = await chat(provider, messages, { temperature: 0.8, label: "AI 助手 · 柚溪" });
-  return parseReply(raw, ws);
+  let thinking = "";
+  const raw = await chat(provider, messages, {
+    temperature: 0.8,
+    label: "AI 助手 · 柚溪",
+    onDelta: (kind, chunk) => {
+      if (kind === "thinking") thinking += chunk;
+      onDelta?.(kind, chunk);
+    },
+  });
+  const parsed = parseReply(raw, ws);
+  return { ...parsed, thinking };
 }
 
 // ============================================================

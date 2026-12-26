@@ -49,6 +49,8 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
   const [viewing, setViewing] = useState<Record<string, boolean>>({});
   const [undo, setUndo] = useState<WorkspaceState[]>([]);
   const [images, setImages] = useState<ChatImage[]>([]);
+  const [liveThink, setLiveThink] = useState("");
+  const stopRef = useRef(false);
   const imgRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -98,10 +100,23 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
       { role: "user", content: text, images: sentImages.length ? sentImages : undefined },
     ]);
     setBusy(true);
+    setLiveThink("");
 
     try {
-      const res = await sendChat(provider, workspace, history, text, sentImages.length ? sentImages : undefined);
-      setTurns(t => [...t, { role: "assistant", content: res.text, edits: res.edits }]);
+      const res = await sendChat(
+        provider,
+        workspace,
+        history,
+        text,
+        sentImages.length ? sentImages : undefined,
+        (kind, chunk) => {
+          if (kind === "thinking") setLiveThink(t => t + chunk);
+        },
+      );
+      setTurns(t => [
+        ...t,
+        { role: "assistant", content: res.text, edits: res.edits, thinking: res.thinking },
+      ]);
     } catch (e) {
       setTurns(t => [
         ...t,
@@ -109,6 +124,112 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
       ]);
     } finally {
       setBusy(false);
+      setLiveThink("");
+    }
+  };
+
+  // ===== 连续执行：它自己一条接一条改，改完再复查一遍 =====
+  const runAgent = async () => {
+    if (busy) return;
+    if (!provider) {
+      setError("还没配置 AI 接口，先去「AI 设置」填一个。");
+      return;
+    }
+    if (turns.length === 0) {
+      setError("先告诉它要改什么（发文字或清单截图），再点连续执行。");
+      return;
+    }
+
+    setError(null);
+    setBusy(true);
+    stopRef.current = false;
+
+    let ws = workspace;
+    let list = turns;
+    const MAX_STEPS = 8;
+    let changed = 0;
+
+    try {
+      for (let step = 0; step < MAX_STEPS; step++) {
+        if (stopRef.current) break;
+
+        const prompt =
+          step === 0
+            ? "按上面的清单从上往下做，一次只改一条。"
+            : "上一处已经应用。继续下一条。";
+
+        const history = list;
+        list = [...list, { role: "user", content: prompt }];
+        setTurns(list);
+        setLiveThink("");
+
+        const res = await sendChat(provider, ws, history, prompt, undefined, (kind, chunk) => {
+          if (kind === "thinking") setLiveThink(t => t + chunk);
+        });
+
+        const aiTurn: ChatTurn = {
+          role: "assistant",
+          content: res.text,
+          edits: res.edits,
+          thinking: res.thinking,
+        };
+        list = [...list, aiTurn];
+        setTurns(list);
+        setLiveThink("");
+
+        if (!res.edits || res.edits.length === 0) break;
+
+        // 自动应用这一条的改动
+        const aiIndex = list.length - 1;
+        setUndo(u => [...u, ws].slice(-10));
+        let appliedHere = 0;
+
+        res.edits.forEach((e, j) => {
+          const before = e.find ?? currentTextFor(ws, e);
+          const next = applyChatEdit(ws, e);
+          if (!next) return;
+          ws = next;
+          appliedHere += 1;
+          setApplied(a => ({
+            ...a,
+            [`${aiIndex}-${j}`]: { label: e.label, before, after: e.content },
+          }));
+        });
+
+        if (appliedHere === 0) {
+          setError("这条改动没应用上（原文里找不到要替换的那段），停在这一步了。");
+          break;
+        }
+
+        changed += appliedHere;
+        dispatch({ type: "REPLACE", workspace: ws });
+        if (stopRef.current) break;
+      }
+
+      // 最后复查一遍
+      if (!stopRef.current && changed > 0) {
+        const reviewPrompt = "改完了。请把整张卡复查一遍：刚才的改动有没有互相冲突、有没有漏掉的条目，简短总结一下。";
+        const history = list;
+        list = [...list, { role: "user", content: reviewPrompt }];
+        setTurns(list);
+        setLiveThink("");
+
+        const res = await sendChat(provider, ws, history, reviewPrompt, undefined, (kind, chunk) => {
+          if (kind === "thinking") setLiveThink(t => t + chunk);
+        });
+        list = [
+          ...list,
+          { role: "assistant", content: res.text, edits: [], thinking: res.thinking },
+        ];
+        setTurns(list);
+      }
+
+      toast(`连续执行结束：一共改了 ${changed} 处`, "ok");
+    } catch (e) {
+      setError("连续执行出错：" + (e as Error).message);
+    } finally {
+      setBusy(false);
+      setLiveThink("");
     }
   };
 
@@ -237,6 +358,12 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
                 ))}
               </div>
             )}
+            {t.thinking && (
+              <details className="chat-think">
+                <summary>思考过程 · {t.thinking.length} 字</summary>
+                <pre>{t.thinking}</pre>
+              </details>
+            )}
             <div className="chat-bubble">{t.content}</div>
 
             {t.edits && t.edits.length > 0 && (
@@ -308,6 +435,12 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
         {busy && (
           <div className="chat-msg assistant">
             <span className="chat-role">柚溪</span>
+            {liveThink && (
+              <details className="chat-think" open>
+                <summary>正在思考… · {liveThink.length} 字</summary>
+                <pre>{liveThink}</pre>
+              </details>
+            )}
             <div className="chat-bubble typing">正在想……</div>
           </div>
         )}
@@ -315,6 +448,14 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
 
       {turns.length > 0 && (
         <div className="chat-quick">
+          <button className="btn sm primary" onClick={() => void runAgent()} disabled={busy}>
+            连续执行 ▶
+          </button>
+          {busy && (
+            <button className="btn sm danger" onClick={() => { stopRef.current = true; }}>
+              停
+            </button>
+          )}
           <button className="btn sm" onClick={() => void send("继续下一条")} disabled={busy}>
             继续下一条 →
           </button>
