@@ -46,6 +46,14 @@ export type AiOp =
       suggestion: string;
     }
   | {
+      /** 常驻改成关键词触发（AI 补关键词） */
+      kind: "unpin";
+      lorebookId: string;
+      entryId: string;
+      problem: string;
+      suggestion: string;
+    }
+  | {
       /** 把放错字段的内容搬到另一个字段 */
       kind: "move";
       fromBlockId: string;

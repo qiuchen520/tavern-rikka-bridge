@@ -52,6 +52,28 @@ function authHeaders(p: AiProvider): Record<string, string> {
   return { Authorization: `Bearer ${p.apiKey}` };
 }
 
+
+/** 拼上代理前缀（如果用户填了）。 */
+function withProxy(p: AiProvider, url: string): string {
+  const proxy = (p.proxyUrl || "").trim();
+  if (!proxy) return url;
+  if (proxy.includes("{url}")) return proxy.replace("{url}", encodeURIComponent(url));
+  if (/[=?]$/.test(proxy)) return proxy + encodeURIComponent(url);
+  return proxy.replace(/\/+$/, "") + "/" + url;
+}
+
+async function apiFetch(p: AiProvider, url: string, init: RequestInit): Promise<Response> {
+  const finalUrl = withProxy(p, url);
+  try {
+    return await fetch(finalUrl, init);
+  } catch (e) {
+    throw new Error(
+      `连不上接口（${(e as Error).message}）。多半是浏览器跨域 CORS 被拦了：` +
+        "换一个支持浏览器直连的中转，或者在「AI 设置」里填一个代理前缀。",
+    );
+  }
+}
+
 // ============================================================
 // SSE
 // ============================================================
@@ -95,7 +117,7 @@ async function streamOpenAI(
   sink: Sink,
 ): Promise<string> {
   const base = p.baseUrl.replace(/\/+$/, "");
-  const res = await fetch(`${base}/chat/completions`, {
+  const res = await apiFetch(p, `${base}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(p) },
     body: JSON.stringify({
@@ -151,7 +173,7 @@ async function streamClaude(
   };
   if (system) body.system = system.content;
 
-  const res = await fetch(`${base}/v1/messages`, {
+  const res = await apiFetch(p, `${base}/v1/messages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -208,7 +230,7 @@ async function streamGemini(
   };
   if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
 
-  const res = await fetch(`${base}/v1beta/models/${p.model}:streamGenerateContent?alt=sse`, {
+  const res = await apiFetch(p, `${base}/v1beta/models/${p.model}:streamGenerateContent?alt=sse`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(p) },
     body: JSON.stringify(body),
@@ -242,7 +264,7 @@ async function streamGemini(
 
 async function callOpenAI(p: AiProvider, messages: ChatMessage[], temperature: number, maxTokens: number) {
   const base = p.baseUrl.replace(/\/+$/, "");
-  const res = await fetch(`${base}/chat/completions`, {
+  const res = await apiFetch(p, `${base}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(p) },
     body: JSON.stringify({
@@ -271,7 +293,7 @@ async function callClaude(p: AiProvider, messages: ChatMessage[], temperature: n
   };
   if (system) body.system = system.content;
 
-  const res = await fetch(`${base}/v1/messages`, {
+  const res = await apiFetch(p, `${base}/v1/messages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -306,7 +328,7 @@ async function callGemini(p: AiProvider, messages: ChatMessage[], temperature: n
   };
   if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
 
-  const res = await fetch(`${base}/v1beta/models/${p.model}:generateContent`, {
+  const res = await apiFetch(p, `${base}/v1beta/models/${p.model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(p) },
     body: JSON.stringify(body),
@@ -354,7 +376,7 @@ export async function chatStream(
 ): Promise<string> {
   if (!canUseProvider(provider)) throw new Error("AI 服务商未配置完整（需要 baseUrl + model + apiKey）");
   const { temperature, maxTokens } = resolveParams(provider, opts);
-  const id = beginActivity(opts.label ?? "AI 调用");
+  const id = beginActivity(opts.label ?? "AI 调用", { model: provider.model, baseUrl: provider.baseUrl });
 
   const sink: Sink = {
     text: t => pushDelta(id, "text", t),
@@ -384,7 +406,7 @@ export async function chat(
 
   if (opts.stream === false) {
     const { temperature, maxTokens } = resolveParams(provider, opts);
-    const id = beginActivity(opts.label ?? "AI 调用");
+    const id = beginActivity(opts.label ?? "AI 调用", { model: provider.model, baseUrl: provider.baseUrl });
     try {
       const out = await chatOnce(provider, messages, temperature, maxTokens, id);
       endActivity(id);
@@ -400,7 +422,7 @@ export async function chat(
   } catch (e) {
     // 有的中转不支持流式 → 再试一次普通请求
     const { temperature, maxTokens } = resolveParams(provider, opts);
-    const id = beginActivity(opts.label ?? "AI 调用（非流式）");
+    const id = beginActivity(opts.label ?? "AI 调用（非流式）", { model: provider.model, baseUrl: provider.baseUrl });
     try {
       const out = await chatOnce(provider, messages, temperature, maxTokens, id);
       endActivity(id);

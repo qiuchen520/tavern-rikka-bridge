@@ -7,9 +7,13 @@ export interface AiActivity {
   error?: string;
   startedAt: number;
   endedAt?: number;
+  model?: string;
+  baseUrl?: string;
 }
 
-let current: AiActivity | null = null;
+const MAX = 12;
+
+let list: AiActivity[] = [];
 let seq = 0;
 const subs = new Set<() => void>();
 let scheduled = false;
@@ -32,39 +36,52 @@ export function subscribeAi(fn: () => void): () => void {
   };
 }
 
-export function getActivity(): AiActivity | null {
-  return current;
+/** 最近的活动，最新的在最前面。 */
+export function getActivities(): AiActivity[] {
+  return list;
 }
 
-export function beginActivity(label: string): number {
-  current = {
+function find(id: number): AiActivity | undefined {
+  return list.find(a => a.id === id);
+}
+
+export function beginActivity(
+  label: string,
+  meta?: { model?: string; baseUrl?: string },
+): number {
+  const act: AiActivity = {
     id: ++seq,
     label,
     text: "",
     thinking: "",
     status: "running",
     startedAt: Date.now(),
+    model: meta?.model,
+    baseUrl: meta?.baseUrl,
   };
+  list = [act, ...list].slice(0, MAX);
   flush();
-  return current.id;
+  return act.id;
 }
 
 export function pushDelta(id: number, kind: "text" | "thinking", chunk: string): void {
-  if (!current || current.id !== id) return;
-  if (kind === "text") current.text += chunk;
-  else current.thinking += chunk;
+  const act = find(id);
+  if (!act) return;
+  if (kind === "text") act.text += chunk;
+  else act.thinking += chunk;
   emitThrottled();
 }
 
 export function endActivity(id: number, error?: string): void {
-  if (!current || current.id !== id) return;
-  current.status = error ? "error" : "done";
-  current.error = error;
-  current.endedAt = Date.now();
+  const act = find(id);
+  if (!act) return;
+  act.status = error ? "error" : "done";
+  act.error = error;
+  act.endedAt = Date.now();
   flush();
 }
 
 export function clearActivity(): void {
-  current = null;
+  list = [];
   flush();
 }

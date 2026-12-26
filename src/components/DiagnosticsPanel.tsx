@@ -454,7 +454,9 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
                               ? "AI 换关键词"
                               : issue.aiOp?.kind === "move"
                                 ? "AI 搬移"
-                                : "AI 改写"}
+                                : issue.aiOp?.kind === "unpin"
+                                  ? "AI 转触发"
+                                  : "AI 改写"}
                         </button>
                       )}
                     </div>
@@ -475,6 +477,8 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
                 ? `AI 换关键词 · ${modal.issue.location ?? ""}`
                 : modal.issue.aiOp?.kind === "move"
                   ? `AI 搬移 · ${modal.issue.location ?? ""}`
+                  : modal.issue.aiOp?.kind === "unpin"
+                    ? `AI 转关键词触发 · ${modal.issue.location ?? ""}`
                   : `AI 改写 · ${modal.issue.ai ? modal.issue.location ?? "" : ""}`
           }
           original={modal.original}

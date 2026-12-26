@@ -79,6 +79,7 @@ ${lines}
 2. **关键词打架** → 某个关键词会同时命中多个条目、或关键词互为包含（比如「图书」和「图书馆」）、
    或用了「世界」「系统」这种一抓一大把的通用词（type: "rekey"，id 填要改的条目编号）
 3. **条目拆得太碎** → 明明该写在一起的内容被拆成好几条（type: "merge"）
+4. **常驻条目没必要常驻** → 这条内容只有聊到相关话题时才用得上，每轮都注入纯属浪费（type: "unpin"）
 
 输出 JSON 数组，没有问题就输出 []：
 [
@@ -95,6 +96,13 @@ ${lines}
     "title": "一句话说清是什么问题",
     "description": "为什么这个关键词不行",
     "suggestion": "应该换成什么样的关键词"
+  },
+  {
+    "type": "unpin",
+    "id": 9,
+    "title": "一句话说清为什么不用常驻",
+    "description": "这条什么时候才会用到",
+    "suggestion": "应该用什么关键词去触发它"
   }
 ]`;
 
@@ -132,6 +140,27 @@ ${lines}
             entryIds: hits.map(h => h.entry.id),
             problem: f.description || "条目内容重复",
             suggestion: f.suggestion || "合并保留所有有用信息",
+          },
+        });
+        return;
+      }
+    }
+
+    if (f.type === "unpin" && f.id != null) {
+      const hit = byIndex.get(Number(f.id));
+      if (hit && hit.entry.constant) {
+        issues.push({
+          id: `aiwb:unpin:${hit.index}`,
+          severity: "warning",
+          title: f.title || `条目「${hit.entry.name || "未命名"}」没必要常驻`,
+          description: `${f.description || ""}${f.suggestion ? `\n建议：${f.suggestion}` : ""}`,
+          location: `《${hit.lorebookName}》${hit.entry.name || "未命名"}`,
+          aiOp: {
+            kind: "unpin",
+            lorebookId: hit.lorebookId,
+            entryId: hit.entry.id,
+            problem: f.description || "这条不必每轮都注入",
+            suggestion: f.suggestion || "给它几个能准确命中的关键词，改成关键词触发",
           },
         });
         return;

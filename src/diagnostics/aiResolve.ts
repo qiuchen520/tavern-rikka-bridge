@@ -146,7 +146,39 @@ export async function resolveAiIssue(
     };
   }
 
-  // 4) 重设关键词
+  // 4) 常驻 → 关键词触发（先让 AI 补关键词）
+  if (op.kind === "unpin") {
+    const entry = lb.entries.find(e => e.id === op.entryId);
+    if (!entry) return null;
+
+    const keys = await aiSuggestKeys(
+      provider,
+      entry,
+      allKeysOf(ws, entry.id),
+      op.problem || "这条常驻占着上下文，改成关键词触发更好",
+      op.suggestion || "生成几个能准确命中这条的关键词",
+    );
+
+    return {
+      ws: {
+        ...ws,
+        lorebooks: ws.lorebooks.map(l =>
+          l.id !== op.lorebookId
+            ? l
+            : {
+                ...l,
+                entries: l.entries.map(e =>
+                  e.id === op.entryId ? { ...e, constant: false, selective: false, keys } : e,
+                ),
+              },
+        ),
+      },
+      preview: `关键词：${keys.join(", ")}\n\n改成「关键词触发」——不再每轮常驻，聊到才注入\n\n${entry.content}`,
+      label: `把「${entry.name || "未命名"}」改成关键词触发`,
+    };
+  }
+
+  // 5) 重设关键词
   const entry = lb.entries.find(e => e.id === op.entryId);
   if (!entry) return null;
 

@@ -1,4 +1,4 @@
-import type { WorkspaceState } from "../types/model";
+import type { LorebookEntry, WorkspaceState } from "../types/model";
 import type { AiTarget, CheckResult, Issue } from "./types";
 
 // ============================================================
@@ -792,6 +792,65 @@ export function checkRegex(ws: WorkspaceState): CheckResult {
 
 // ============================================================
 
+export function checkConstantEntries(ws: WorkspaceState): CheckResult {
+  const issues: Issue[] = [];
+  const constants: { lorebookId: string; lorebookName: string; entry: LorebookEntry }[] = [];
+
+  for (const lb of ws.lorebooks) {
+    for (const e of lb.entries) {
+      if (e.enabled && e.constant) constants.push({ lorebookId: lb.id, lorebookName: lb.name, entry: e });
+    }
+  }
+
+  let tokens = 0;
+  for (const c of constants) tokens += estTokens(c.entry.content);
+
+  if (constants.length === 0) {
+    return {
+      key: "constant_entries",
+      name: "常驻条目",
+      description: "常驻太多会一路挤掉对话历史",
+      passed: true,
+      summary: "没有常驻条目",
+      issues: [],
+    };
+  }
+
+  const tooMany = constants.length >= 4 || tokens > 4000;
+
+  if (tooMany) {
+    for (const c of constants) {
+      const t = estTokens(c.entry.content);
+      issues.push({
+        id: `const:${c.entry.id}`,
+        severity: "warning",
+        title: `常驻「${c.entry.name || "未命名"}」每轮都要吃掉约 ${t} token`,
+        description:
+          "常驻 = 每轮对话都原样塞进上下文。条目一多，能留给对话历史的空间就被挤掉。改成关键词触发通常就够用。",
+        location: `《${c.lorebookName}》${c.entry.name || "未命名"}`,
+        aiOp: {
+          kind: "unpin",
+          lorebookId: c.lorebookId,
+          entryId: c.entry.id,
+          problem: `现在 ${constants.length} 条常驻、合计约 ${tokens} token，太多了`,
+          suggestion: "给这条生成几个准确的关键词，改成关键词触发",
+        },
+      });
+    }
+  }
+
+  return {
+    key: "constant_entries",
+    name: "常驻条目",
+    description: "常驻太多会一路挤掉对话历史",
+    passed: issues.length === 0,
+    summary: `${constants.length} 条常驻 · 约 ${tokens} token${
+      tooMany ? " · 偏多，建议改成关键词触发" : ""
+    }`,
+    issues,
+  };
+}
+
 export function runRuleChecks(ws: WorkspaceState): CheckResult[] {
   return [
     checkBasicInfo(ws),
@@ -799,6 +858,7 @@ export function runRuleChecks(ws: WorkspaceState): CheckResult[] {
     checkWorldbook(ws),
     checkKeywordConflicts(ws),
     checkTokenUsage(ws),
+    checkConstantEntries(ws),
     checkTriggerSettings(ws),
     checkWritingQuality(ws),
     checkRegex(ws),

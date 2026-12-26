@@ -2129,3 +2129,73 @@ input[type="number"] {
   padding: 8px 12px;
   border-top: 1px solid var(--border);
 }
+
+/* ---------- 小球：活动历史 ---------- */
+
+.orb-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.orb-item.running {
+  border-color: var(--green);
+}
+
+.orb-item.error {
+  border-color: var(--red);
+}
+
+.orb-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.orb-item-head:hover {
+  background: var(--surface-3);
+}
+
+.orb-item-label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orb-item-err {
+  padding: 0 10px 8px;
+  font-size: 11.5px;
+  color: var(--red);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orb-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 10px 10px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.orb-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

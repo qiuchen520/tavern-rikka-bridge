@@ -9,6 +9,8 @@ export interface AiProvider {
   model: string;
   temperature: number;
   maxTokens?: number;
+  /** 可选：跨域被拦时用的代理前缀 */
+  proxyUrl?: string;
   enabled: boolean;
 }
 

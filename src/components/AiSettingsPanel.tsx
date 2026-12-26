@@ -125,6 +125,14 @@ export function AiSettingsPanel({
               </div>
             </div>
 
+            <Field label="代理前缀" hint="只有跨域被拦时才需要，留空即可">
+              <input
+                value={p.proxyUrl ?? ""}
+                onChange={e => setAi(updateProvider(ai, p.id, { proxyUrl: e.target.value }))}
+                placeholder="https://某个支持 CORS 的代理/?url="
+              />
+            </Field>
+
             <div className="card-foot">
               <button className="btn sm" onClick={() => void test(p)} disabled={testing === p.id}>
                 {testing === p.id ? "测试中…" : "测试连接"}
