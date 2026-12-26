@@ -1,7 +1,13 @@
-import { useCallback, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import JSZip from "jszip";
 import "./App.css";
-import { extractCharacterJsonFromPng, fileToArrayBuffer, fileToDataUrl, fileToText } from "./parsers/png";
+import {
+  extractCharacterJsonFromPng,
+  fileToArrayBuffer,
+  fileToDataUrl,
+  fileToText,
+} from "./parsers/png";
 import { mergeLorebookJson, parseCharacterJson } from "./parsers/normalize";
 import {
   buildAllCharacterCardVariants,
@@ -11,29 +17,56 @@ import {
 } from "./exporters/rikkahub";
 import { emptyWorkspace, type WorkspaceState } from "./types/model";
 import { workspaceReducer } from "./state/reducer";
-import { CharacterMetaPanel } from "./components/CharacterMetaPanel";
+import { IdentityPanel } from "./components/IdentityPanel";
+import { GreetingPanel } from "./components/GreetingPanel";
 import { SystemPromptPanel } from "./components/SystemPromptPanel";
 import { PresetMessagesPanel } from "./components/PresetMessagesPanel";
 import { RegexPanel } from "./components/RegexPanel";
 import { LorebookPanel } from "./components/LorebookPanel";
 import { ToolboxPanel } from "./components/ToolboxPanel";
+import { Icon, type IconName } from "./components/ui";
 
-type TabId = "meta" | "system" | "preset" | "regex" | "lorebook" | "toolbox";
+type TabId =
+  | "identity"
+  | "greeting"
+  | "system"
+  | "lorebook"
+  | "preset"
+  | "regex"
+  | "toolbox";
 
-const TABS: { id: TabId; label: string; hint: string }[] = [
-  { id: "meta", label: "角色元信息", hint: "名称 / 创作者 / 标签 / 头像 / 开场白" },
-  { id: "system", label: "系统提示词", hint: "角色设定 / 描述 / 性格 / 场景 / 对话示例" },
-  { id: "preset", label: "预设消息", hint: "first_mes 与开场白" },
-  { id: "regex", label: "消息正则", hint: "脚本 / 影响范围" },
-  { id: "lorebook", label: "世界书", hint: "条目 / 关键词 / 内容" },
-  { id: "toolbox", label: "工具箱", hint: "批量替换 / XML→Markdown" },
+type Theme = "light" | "dark";
+
+const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[] = [
+  { id: "identity", label: "角色信息", icon: "user", group: "edit" },
+  { id: "greeting", label: "开场白", icon: "chat", group: "edit" },
+  { id: "system", label: "角色设定", icon: "doc", group: "edit" },
+  { id: "lorebook", label: "世界书", icon: "book", group: "edit" },
+  { id: "preset", label: "预设消息", icon: "layers", group: "adv" },
+  { id: "regex", label: "替换规则", icon: "code", group: "adv" },
+  { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
 ];
 
 export default function App() {
   const [workspace, dispatch] = useReducer(workspaceReducer, undefined, emptyWorkspace);
-  const [tab, setTab] = useState<TabId>("meta");
+  const [tab, setTab] = useState<TabId>("identity");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const dragDepth = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const empty = isEmptyWs(workspace);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("trb.theme", theme);
+    } catch {
+      /* 隐私模式下 localStorage 可能不可用 */
+    }
+  }, [theme]);
 
   const replaceWorkspace = useCallback((ws: WorkspaceState, warns: string[]) => {
     dispatch({ type: "REPLACE", workspace: ws });
@@ -41,50 +74,100 @@ export default function App() {
     setError(null);
   }, []);
 
-  const handleImportFile = async (file: File, mode: "character" | "lorebook-merge") => {
-    try {
-      setError(null);
-      if (file.name.toLowerCase().endsWith(".png")) {
-        if (mode === "lorebook-merge") {
-          throw new Error("世界书必须是 JSON 文件");
+  const importFiles = useCallback(
+    async (files: File[]) => {
+      let ws = workspace;
+      let nextTab: TabId = tab;
+      const warns: string[] = [];
+      try {
+        setError(null);
+        for (const file of files) {
+          const lower = file.name.toLowerCase();
+          if (lower.endsWith(".png")) {
+            const buf = await fileToArrayBuffer(file);
+            const jsonText = extractCharacterJsonFromPng(buf);
+            const dataUrl = await fileToDataUrl(file);
+            const parsed = parseCharacterJson(jsonText);
+            parsed.workspace.avatarDataUrl = dataUrl;
+            ws = parsed.workspace;
+            warns.push(...parsed.warnings);
+            nextTab = "identity";
+          } else {
+            const text = await fileToText(file);
+            if (looksLikeLorebook(text) && !isEmptyWs(ws)) {
+              ws = mergeLorebookJson(text, ws).workspace;
+              nextTab = "lorebook";
+            } else {
+              const parsed = parseCharacterJson(text);
+              ws = parsed.workspace;
+              warns.push(...parsed.warnings);
+              nextTab = ws.sourceSpec === "lorebook" ? "lorebook" : "identity";
+            }
+          }
         }
-        const buf = await fileToArrayBuffer(file);
-        const jsonText = extractCharacterJsonFromPng(buf);
-        const dataUrl = await fileToDataUrl(file);
-        const { workspace: ws, warnings: warns } = parseCharacterJson(jsonText);
-        ws.avatarDataUrl = dataUrl;
         replaceWorkspace(ws, warns);
-      } else {
-        const text = await fileToText(file);
-        if (mode === "lorebook-merge") {
-          const { workspace: ws } = mergeLorebookJson(text, workspace);
-          replaceWorkspace(ws, ["已追加导入世界书"]);
-        } else {
-          const { workspace: ws, warnings: warns } = parseCharacterJson(text);
-          replaceWorkspace(ws, warns);
-        }
+        setTab(nextTab);
+      } catch (e) {
+        setError((e as Error).message);
       }
-    } catch (e) {
-      setError((e as Error).message);
-    }
+    },
+    [workspace, tab, replaceWorkspace],
+  );
+
+  // 全窗口拖拽导入
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && e.dataTransfer.types.includes("Files");
+
+    const onEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    };
+    const onOver = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepth.current -= 1;
+      if (dragDepth.current <= 0) {
+        dragDepth.current = 0;
+        setDragging(false);
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!e.dataTransfer || !e.dataTransfer.types.includes("Files")) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length > 0) void importFiles(files);
+    };
+
+    window.addEventListener("dragenter", onEnter);
+    window.addEventListener("dragover", onOver);
+    window.addEventListener("dragleave", onLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onEnter);
+      window.removeEventListener("dragover", onOver);
+      window.removeEventListener("dragleave", onLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [importFiles]);
+
+  const onPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const list = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (list.length > 0) void importFiles(list);
   };
 
-  const onPickCharacter = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (f) void handleImportFile(f, "character");
-    e.target.value = "";
-  };
-  const onPickLorebook = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (f) void handleImportFile(f, "lorebook-merge");
-    e.target.value = "";
-  };
+  const openPicker = () => fileInputRef.current?.click();
 
   const safeFilename = (s: string) =>
     (s || "lorebook").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, "_").slice(0, 60);
 
-  // 把多个 JSON 文件打包成一个 zip 下载。
-  // 单文件场景仍走原 downloadJson，避免无谓的 zip 开销。
+  // 多个 JSON 打成一个 zip 下载；只有一个文件时直接下 JSON。
   const downloadBundle = async (
     bundleName: string,
     files: { name: string; content: unknown }[],
@@ -125,7 +208,6 @@ export default function App() {
   const exportAllVariants = async () => {
     const variants = buildAllCharacterCardVariants(workspace);
     const baseName = safeFilename(workspace.characterName || "character");
-    // 多个变体共享同一组世界书，只放一份进 zip
     const files = [
       ...variants.map(v => ({ name: v.filename, content: v.card })),
       ...collectLorebookFiles(baseName),
@@ -136,105 +218,271 @@ export default function App() {
   const exportLorebook = (idx: number) => {
     const lb = workspace.lorebooks[idx];
     if (!lb) return;
-    const exported = buildLorebookExport(lb);
-    const filename = `${lb.name || "lorebook"}.lorebook.json`;
-    downloadJson(filename, exported);
+    downloadJson(`${lb.name || "lorebook"}.lorebook.json`, buildLorebookExport(lb));
   };
 
   const resetAll = () => {
-    if (!confirm("确认清空当前所有内容？")) return;
+    if (!confirm("清空当前所有内容？")) return;
     replaceWorkspace(emptyWorkspace(), []);
+    setTab("identity");
+  };
+
+  const altCount = workspace.characterAlternateGreetings.length;
+
+  const badge = (id: TabId): number => {
+    switch (id) {
+      case "greeting":
+        return (workspace.characterFirstMes.trim() ? 1 : 0) + altCount;
+      case "system":
+        return workspace.systemPromptBlocks.length;
+      case "lorebook":
+        return workspace.lorebooks.reduce((n, l) => n + l.entries.length, 0);
+      case "preset":
+        return workspace.presetMessages.length;
+      case "regex":
+        return workspace.regexEntries.length;
+      default:
+        return 0;
+    }
+  };
+
+  const renderPanel = () => {
+    switch (tab) {
+      case "identity":
+        return <IdentityPanel workspace={workspace} dispatch={dispatch} />;
+      case "greeting":
+        return <GreetingPanel workspace={workspace} dispatch={dispatch} />;
+      case "system":
+        return <SystemPromptPanel workspace={workspace} dispatch={dispatch} />;
+      case "lorebook":
+        return <LorebookPanel workspace={workspace} dispatch={dispatch} onExport={exportLorebook} />;
+      case "preset":
+        return <PresetMessagesPanel workspace={workspace} dispatch={dispatch} />;
+      case "regex":
+        return <RegexPanel workspace={workspace} dispatch={dispatch} />;
+      case "toolbox":
+        return <ToolboxPanel workspace={workspace} dispatch={dispatch} />;
+    }
   };
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="title">
-          <strong>Tavern → rikkahub 角色卡桥接工具</strong>
-          <span className="src-tag">{workspaceTag(workspace)}</span>
+        <div className="brand">
+          <span className="brand-mark">桥</span>
+          <span className="brand-text">
+            <strong>Tavern → rikkahub</strong>
+            <em>角色卡桥接工具</em>
+          </span>
         </div>
-        <div className="topbar-actions">
-          <label className="btn">
-            导入角色卡 (PNG/JSON)
-            <input type="file" accept=".png,.json,application/json,image/png" hidden onChange={onPickCharacter} />
-          </label>
-          <label className="btn">
-            导入世界书 (JSON)
-            <input type="file" accept=".json,application/json" hidden onChange={onPickLorebook} />
-          </label>
-          <button className="btn primary" onClick={exportCharacterCard}>
-            导出角色卡 (JSON)
-          </button>
+
+        <div className="topbar-right">
           <button
-            className="btn"
-            onClick={exportAllVariants}
-            disabled={
-              workspace.characterAlternateGreetings.length === 0 &&
-              !workspace.characterFirstMes
-            }
-            title={
-              workspace.characterAlternateGreetings.length === 0
-                ? "无备选开场白；点击会与上方按钮等价"
-                : `将生成 ${1 + workspace.characterAlternateGreetings.length} 份角色卡`
-            }
+            className="icon-btn"
+            title={theme === "dark" ? "切换到浅色" : "切换到深色"}
+            onClick={() => setTheme(t => (t === "dark" ? "light" : "dark"))}
           >
-            批量导出所有开场白版本
-            {workspace.characterAlternateGreetings.length > 0 &&
-              `（×${1 + workspace.characterAlternateGreetings.length}）`}
+            <Icon name={theme === "dark" ? "sun" : "moon"} size={17} />
           </button>
-          <button className="btn ghost" onClick={resetAll}>清空</button>
+          {!empty && (
+            <button className="btn sm ghost" onClick={resetAll}>
+              <Icon name="trash" size={14} />
+              清空
+            </button>
+          )}
         </div>
       </header>
 
-      {error && <div className="banner error">导入失败：{error}</div>}
-      {warnings.length > 0 && (
-        <div className="banner warn">
-          {warnings.map((w, i) => <div key={i}>· {w}</div>)}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".png,.json,application/json,image/png"
+        hidden
+        onChange={onPick}
+      />
+
+      {error && (
+        <div className="banner error">
+          <span>导入失败：{error}</span>
+          <button className="icon-btn" onClick={() => setError(null)} title="关闭">
+            <Icon name="x" size={14} />
+          </button>
         </div>
       )}
 
-      <nav className="tabbar">
-        {TABS.map(t => (
-          <button
-            key={t.id}
-            className={`tab ${tab === t.id ? "active" : ""}`}
-            onClick={() => setTab(t.id)}
-          >
-            <div className="tab-label">{t.label}</div>
-            <div className="tab-hint">{t.hint}</div>
+      {warnings.length > 0 && (
+        <div className="banner info">
+          <span>{warnings.join("；")}</span>
+          <button className="icon-btn" onClick={() => setWarnings([])} title="关闭">
+            <Icon name="x" size={14} />
           </button>
-        ))}
-      </nav>
+        </div>
+      )}
 
-      <main className="content">
-        {tab === "meta" && <CharacterMetaPanel workspace={workspace} dispatch={dispatch} />}
-        {tab === "system" && <SystemPromptPanel workspace={workspace} dispatch={dispatch} />}
-        {tab === "preset" && <PresetMessagesPanel workspace={workspace} dispatch={dispatch} />}
-        {tab === "regex" && <RegexPanel workspace={workspace} dispatch={dispatch} />}
-        {tab === "lorebook" && (
-          <LorebookPanel workspace={workspace} dispatch={dispatch} onExport={exportLorebook} />
-        )}
-        {tab === "toolbox" && <ToolboxPanel workspace={workspace} dispatch={dispatch} />}
-      </main>
+      {empty ? (
+        <Welcome onPickClick={openPicker} />
+      ) : (
+        <div className="shell">
+          <aside className="rail">
+            <div className="rail-head">
+              {workspace.avatarDataUrl ? (
+                <img className="rail-avatar" src={workspace.avatarDataUrl} alt="" />
+              ) : (
+                <div className="rail-avatar blank">{initials(workspace.characterName)}</div>
+              )}
+              <div className="rail-id">
+                <span className="rail-name">{workspace.characterName || "未命名角色"}</span>
+                <span className="rail-sub">{sourceLabel(workspace.sourceSpec)}</span>
+              </div>
+            </div>
 
-      <footer className="footer">
-        <span>条目数：</span>
-        <span>系统提示 {workspace.systemPromptBlocks.length}</span>
-        <span>预设 {workspace.presetMessages.length}</span>
-        <span>正则 {workspace.regexEntries.length}</span>
-        <span>世界书 {workspace.lorebooks.length}（共 {workspace.lorebooks.reduce((n, l) => n + l.entries.length, 0)} 条）</span>
-      </footer>
+            <nav className="rail-nav">
+              {(["edit", "adv"] as const).map(group => (
+                <div key={group} className="rail-group">
+                  <span className="rail-group-label">{group === "edit" ? "编辑" : "进阶"}</span>
+                  {NAV.filter(n => n.group === group).map(n => {
+                    const n2 = badge(n.id);
+                    return (
+                      <button
+                        key={n.id}
+                        className={`rail-item ${tab === n.id ? "active" : ""}`}
+                        onClick={() => setTab(n.id)}
+                      >
+                        <Icon name={n.icon} size={16} />
+                        <span className="rail-item-label">{n.label}</span>
+                        {n2 > 0 && <span className="rail-badge">{n2}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+
+            <div className="rail-actions">
+              <button className="btn primary block" onClick={() => void exportCharacterCard()}>
+                <Icon name="export" size={15} />
+                导出给 rikkahub
+              </button>
+              {altCount > 0 && (
+                <button className="btn block" onClick={() => void exportAllVariants()}>
+                  批量导出 {altCount + 1} 个开场白版本
+                </button>
+              )}
+              <button className="btn block ghost" onClick={openPicker}>
+                <Icon name="import" size={15} />
+                导入 / 追加文件
+              </button>
+            </div>
+          </aside>
+
+          <main className="stage">{renderPanel()}</main>
+        </div>
+      )}
+
+      {dragging && (
+        <div className="drop-veil">
+          <div className="drop-veil-box">松手就把它读进来</div>
+        </div>
+      )}
     </div>
   );
 }
 
-function workspaceTag(ws: WorkspaceState): string {
-  switch (ws.sourceSpec) {
-    case "v1": return "来源：V1 角色卡";
-    case "v2": return "来源：V2 角色卡 (chara_card_v2)";
-    case "v3": return "来源：V3 角色卡 (chara_card_v3)";
-    case "lorebook": return "来源：独立世界书";
-    case "manual":
-    default: return "空白工作区";
+function Welcome({ onPickClick }: { onPickClick: () => void }) {
+  return (
+    <main className="welcome">
+      <div className="welcome-card">
+        <span className="welcome-badge">桥</span>
+        <h1>把角色卡拖进来</h1>
+        <p className="welcome-sub">
+          支持 SillyTavern 的 PNG / JSON 角色卡，以及独立的 JSON 世界书。
+          <br />
+          全部在你的浏览器里处理，不会上传到任何地方。
+        </p>
+        <button className="btn primary lg" onClick={onPickClick}>
+          <Icon name="import" size={17} />
+          选择文件
+        </button>
+
+        <div className="steps">
+          <div className="step">
+            <span className="step-num">1</span>
+            <div>
+              <strong>导入</strong>
+              <p>拖进角色卡，或者点上面的按钮</p>
+            </div>
+          </div>
+          <div className="step">
+            <span className="step-num">2</span>
+            <div>
+              <strong>检查</strong>
+              <p>看一遍名字、设定、世界书，想改就改</p>
+            </div>
+          </div>
+          <div className="step">
+            <span className="step-num">3</span>
+            <div>
+              <strong>导出</strong>
+              <p>下载 rikkahub 能直接导入的文件</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function isEmptyWs(ws: WorkspaceState): boolean {
+  return (
+    !ws.characterName.trim() &&
+    !ws.characterFirstMes.trim() &&
+    ws.systemPromptBlocks.length === 0 &&
+    ws.lorebooks.length === 0 &&
+    ws.presetMessages.length === 0 &&
+    ws.regexEntries.length === 0 &&
+    ws.characterAlternateGreetings.length === 0
+  );
+}
+
+function looksLikeLorebook(text: string): boolean {
+  try {
+    const obj = JSON.parse(text) as Record<string, unknown>;
+    if (!obj || typeof obj !== "object") return false;
+    if (obj.spec === "chara_card_v2" || obj.spec === "chara_card_v3") return false;
+    return "entries" in obj;
+  } catch {
+    return false;
   }
+}
+
+function readTheme(): Theme {
+  try {
+    const saved = localStorage.getItem("trb.theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    /* ignore */
+  }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function sourceLabel(spec: string | undefined): string {
+  switch (spec) {
+    case "v1":
+      return "V1 角色卡";
+    case "v2":
+      return "V2 角色卡";
+    case "v3":
+      return "V3 角色卡";
+    case "lorebook":
+      return "独立世界书";
+    default:
+      return "手动创建";
+  }
+}
+
+function initials(name: string): string {
+  const t = name.trim();
+  if (!t) return "?";
+  return t.slice(0, 1).toUpperCase();
 }

@@ -1,19 +1,20 @@
 import { useState } from "react";
 import type { PanelProps } from "./types";
 import type { Lorebook, LorebookEntry, LorebookPosition, LorebookRole } from "../types/model";
+import { Check, Field, Help, Icon } from "./ui";
 
 const POSITIONS: { value: LorebookPosition; label: string }[] = [
-  { value: "before_system_prompt", label: "before_system_prompt（系统提示前）" },
-  { value: "after_system_prompt", label: "after_system_prompt（系统提示后）" },
-  { value: "top_of_chat", label: "top_of_chat（对话顶部）" },
-  { value: "bottom_of_chat", label: "bottom_of_chat（对话底部）" },
-  { value: "at_depth", label: "at_depth（按深度注入）" },
+  { value: "before_system_prompt", label: "系统提示之前" },
+  { value: "after_system_prompt", label: "系统提示之后" },
+  { value: "top_of_chat", label: "对话顶部" },
+  { value: "bottom_of_chat", label: "对话底部" },
+  { value: "at_depth", label: "指定深度" },
 ];
 
 const ROLES: { value: LorebookRole; label: string }[] = [
-  { value: "system", label: "system" },
-  { value: "user", label: "user" },
-  { value: "assistant", label: "assistant" },
+  { value: "system", label: "系统" },
+  { value: "user", label: "用户" },
+  { value: "assistant", label: "角色" },
 ];
 
 interface Props extends PanelProps {
@@ -21,94 +22,91 @@ interface Props extends PanelProps {
 }
 
 export function LorebookPanel({ workspace, dispatch, onExport }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    workspace.lorebooks[0]?.id ?? null,
-  );
-  const selected = workspace.lorebooks.find(l => l.id === selectedId)
-    ?? workspace.lorebooks[0]
-    ?? null;
+  const [selectedId, setSelectedId] = useState<string | null>(workspace.lorebooks[0]?.id ?? null);
+  const selected =
+    workspace.lorebooks.find(l => l.id === selectedId) ?? workspace.lorebooks[0] ?? null;
+
+  const entryCount = workspace.lorebooks.reduce((n, l) => n + l.entries.length, 0);
 
   return (
-    <div className="panel lorebook-panel">
-      {workspace.lorebooks.length > 0 && (
-        <div className="banner warn" style={{ borderRadius: 8, marginBottom: 12 }}>
-          <strong>⚠️ 关于 rikkahub 的世界书加载方式</strong>
-          <div style={{ marginTop: 4, fontWeight: "normal" }}>
-            rikkahub 角色卡导入器<strong>不会</strong>自动加载卡片内嵌的 <code>character_book</code>。<br />
-            ✅ 顶栏的两个导出按钮已会<strong>同时下载</strong>所有挂载的世界书 JSON。<br />
-            导出后请在 rikkahub 内：① "世界书 - 导入"逐个导入；② 进入助手详情页，把世界书挂到该助手下。
-          </div>
-        </div>
-      )}
+    <div className="panel">
       <div className="panel-head">
-        <p className="hint">
-          每份世界书可单独导出（rikkahub 原生 <code>{`{version,type:"lorebook",data:{...}}`}</code> 格式，已写入 <code>type:"regex"</code> 判别字段），也可用顶栏按钮一次性批量导出。
-        </p>
-        <button className="btn small" onClick={() => dispatch({ type: "ADD_LOREBOOK" })}>
-          + 新增世界书
+        <div>
+          <div className="panel-title">
+            世界书
+            <Help title="关于世界书">
+              世界书就是一堆「关键词 → 一段设定」的条目：聊天里提到某个关键词，那段设定就会被塞进上下文。
+              <br />
+              rikkahub 不会自动读取角色卡里内嵌的世界书，所以导出时会把它们单独存成文件，
+              需要在 rikkahub 里手动「世界书 → 导入」，再挂到助手上。
+            </Help>
+          </div>
+          <p className="panel-desc">
+            {workspace.lorebooks.length} 本 · {entryCount} 条设定
+          </p>
+        </div>
+        <button className="btn sm" onClick={() => dispatch({ type: "ADD_LOREBOOK" })}>
+          <Icon name="plus" size={14} />
+          新增世界书
         </button>
       </div>
 
       {workspace.lorebooks.length === 0 && (
-        <div className="empty">尚无世界书。导入角色卡内嵌世界书会自动加入这里，或点上方"新增世界书"。</div>
+        <p className="empty-inline">
+          还没有世界书。导入带世界书的角色卡会自动出现在这里，也可以点右上角手动新建。
+        </p>
       )}
 
       {workspace.lorebooks.length > 0 && (
-        <div className="row stack-md">
-          <aside className="lorebook-list">
+        <div className="lb-layout">
+          <aside className="lb-list">
             {workspace.lorebooks.map((lb, idx) => (
               <button
                 key={lb.id}
-                className={`lorebook-item ${selected?.id === lb.id ? "active" : ""}`}
+                className={`lb-item ${selected?.id === lb.id ? "active" : ""}`}
                 onClick={() => setSelectedId(lb.id)}
               >
-                <div className="title-row">
-                  <strong>{lb.name || "(未命名)"}</strong>
-                  <span className="count">{lb.entries.length} 条</span>
-                </div>
-                <div className="actions" onClick={e => e.stopPropagation()}>
-                  <button className="btn small" onClick={() => onExport(idx)}>导出</button>
-                  <button
-                    className="btn small danger"
-                    onClick={() => {
-                      if (confirm(`删除世界书 "${lb.name}"？`)) {
-                        dispatch({ type: "REMOVE_LOREBOOK", id: lb.id });
-                      }
-                    }}
-                  >
-                    删除
-                  </button>
-                </div>
+                <span className="lb-name">{lb.name || "未命名"}</span>
+                <span className="lb-count">{lb.entries.length} 条</span>
               </button>
             ))}
           </aside>
 
-          <section className="grow">
+          <section className="lb-detail">
             {selected && (
-              <LorebookDetail
-                book={selected}
-                onMeta={(patch) =>
-                  dispatch({ type: "UPDATE_LOREBOOK", id: selected.id, patch })
-                }
-                onAddEntry={() =>
-                  dispatch({ type: "ADD_LOREBOOK_ENTRY", lorebookId: selected.id })
-                }
-                onUpdateEntry={(entryId, patch) =>
-                  dispatch({
-                    type: "UPDATE_LOREBOOK_ENTRY",
-                    lorebookId: selected.id,
-                    entryId,
-                    patch,
-                  })
-                }
-                onRemoveEntry={(entryId) =>
-                  dispatch({
-                    type: "REMOVE_LOREBOOK_ENTRY",
-                    lorebookId: selected.id,
-                    entryId,
-                  })
-                }
-              />
+              <>
+                <div className="lb-toolbar">
+                  <span className="spacer" />
+                  <button
+                    className="btn sm"
+                    onClick={() => onExport(workspace.lorebooks.findIndex(l => l.id === selected.id))}
+                  >
+                    单独导出这本
+                  </button>
+                  <button
+                    className="btn sm danger"
+                    onClick={() => {
+                      if (confirm(`删除世界书「${selected.name}」？`)) {
+                        dispatch({ type: "REMOVE_LOREBOOK", id: selected.id });
+                      }
+                    }}
+                  >
+                    删除这本
+                  </button>
+                </div>
+
+                <LorebookDetail
+                  book={selected}
+                  onMeta={patch => dispatch({ type: "UPDATE_LOREBOOK", id: selected.id, patch })}
+                  onAddEntry={() => dispatch({ type: "ADD_LOREBOOK_ENTRY", lorebookId: selected.id })}
+                  onUpdateEntry={(entryId, patch) =>
+                    dispatch({ type: "UPDATE_LOREBOOK_ENTRY", lorebookId: selected.id, entryId, patch })
+                  }
+                  onRemoveEntry={entryId =>
+                    dispatch({ type: "REMOVE_LOREBOOK_ENTRY", lorebookId: selected.id, entryId })
+                  }
+                />
+              </>
             )}
           </section>
         </div>
@@ -131,40 +129,37 @@ function LorebookDetail({
   onRemoveEntry: (entryId: string) => void;
 }) {
   return (
-    <div className="lorebook-detail">
-      <div className="row gap">
-        <label className="field grow">
-          <span className="field-label">世界书名称</span>
-          <input value={book.name} onChange={e => onMeta({ name: e.target.value })} />
-        </label>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={book.enabled}
-            onChange={e => onMeta({ enabled: e.target.checked })}
-          />
-          启用
-        </label>
+    <div className="lb-detail-inner">
+      <div className="card">
+        <div className="grid-2">
+          <Field label="世界书名称">
+            <input value={book.name} onChange={e => onMeta({ name: e.target.value })} />
+          </Field>
+          <Field label="描述">
+            <input value={book.description} onChange={e => onMeta({ description: e.target.value })} />
+          </Field>
+        </div>
+        <Check checked={book.enabled} onChange={v => onMeta({ enabled: v })}>
+          启用这本世界书
+        </Check>
       </div>
-      <label className="field">
-        <span className="field-label">描述</span>
-        <textarea
-          rows={2}
-          value={book.description}
-          onChange={e => onMeta({ description: e.target.value })}
-        />
-      </label>
 
-      <div className="panel-head">
-        <strong>条目（{book.entries.length}）</strong>
-        <button className="btn small" onClick={onAddEntry}>+ 新增条目</button>
+      <div className="lb-entries-head">
+        <span className="card-title">条目（{book.entries.length}）</span>
+        <span className="spacer" />
+        <button className="btn sm" onClick={onAddEntry}>
+          <Icon name="plus" size={14} />
+          新增条目
+        </button>
       </div>
+
+      {book.entries.length === 0 && <p className="empty-inline">这本世界书还没有条目。</p>}
 
       {book.entries.map(e => (
         <EntryEditor
           key={e.id}
           entry={e}
-          onChange={(patch) => onUpdateEntry(e.id, patch)}
+          onChange={patch => onUpdateEntry(e.id, patch)}
           onRemove={() => onRemoveEntry(e.id)}
         />
       ))}
@@ -182,143 +177,147 @@ function EntryEditor({
   onRemove: () => void;
 }) {
   const showDepth = entry.position === "at_depth";
+
   return (
-    <div className={`card ${entry.enabled ? "" : "muted"}`}>
-      <div className="card-head">
-        <input
-          className="grow"
-          value={entry.name}
-          onChange={e => onChange({ name: e.target.value })}
-          placeholder="条目名 / comment"
-        />
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={entry.enabled}
-            onChange={e => onChange({ enabled: e.target.checked })}
-          />
-          启用
-        </label>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={entry.constant}
-            onChange={e => onChange({ constant: e.target.checked })}
-          />
-          常驻
-        </label>
-        <button className="btn small danger" onClick={onRemove}>删除</button>
-      </div>
+    <details className={`entry ${entry.enabled ? "" : "is-off"}`}>
+      <summary>
+        <span className="entry-dot" data-on={entry.enabled} />
+        <span className="entry-name">{entry.name || "未命名条目"}</span>
+        <span className="entry-keys">
+          {entry.constant ? "常驻" : entry.keys.slice(0, 4).join(" / ") || "无关键词"}
+        </span>
+        <span className="entry-len">{entry.content.trim().length} 字</span>
+      </summary>
 
-      <div className="row gap">
-        <label className="field grow">
-          <span className="field-label">关键词（逗号分隔）</span>
+      <div className="entry-body">
+        <div className="card-head">
           <input
-            value={entry.keys.join(", ")}
-            onChange={e =>
-              onChange({
-                keys: e.target.value.split(",").map(s => s.trim()).filter(Boolean),
-              })
-            }
+            className="ghost-input grow"
+            value={entry.name}
+            onChange={e => onChange({ name: e.target.value })}
+            placeholder="条目名"
           />
-        </label>
-        <label className="field grow">
-          <span className="field-label">次关键词（逗号分隔）</span>
-          <input
-            value={entry.secondaryKeys.join(", ")}
-            onChange={e =>
-              onChange({
-                secondaryKeys: e.target.value.split(",").map(s => s.trim()).filter(Boolean),
-              })
-            }
-          />
-        </label>
-      </div>
+          <Check checked={entry.enabled} onChange={v => onChange({ enabled: v })}>
+            启用
+          </Check>
+          <Check checked={entry.constant} onChange={v => onChange({ constant: v })}>
+            常驻（不用关键词也生效）
+          </Check>
+          <button className="icon-btn danger" onClick={onRemove} title="删除条目">
+            <Icon name="trash" size={15} />
+          </button>
+        </div>
 
-      <div className="row gap">
-        <label className="field">
-          <span className="field-label">插入位置</span>
-          <select
-            value={entry.position}
-            onChange={e => onChange({ position: e.target.value as LorebookPosition })}
-          >
-            {POSITIONS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
-        </label>
-        {showDepth && (
-          <>
-            <label className="field">
-              <span className="field-label">注入深度</span>
-              <input
-                type="number"
-                value={entry.insertionDepth}
-                onChange={e => onChange({ insertionDepth: Number(e.target.value) || 0 })}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">注入角色</span>
-              <select
-                value={entry.role}
-                onChange={e => onChange({ role: e.target.value as LorebookRole })}
-              >
-                {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-              </select>
-            </label>
-          </>
-        )}
-        <label className="field">
-          <span className="field-label">优先级 (priority)</span>
-          <input
-            type="number"
-            value={entry.insertionOrder}
-            onChange={e => onChange({ insertionOrder: Number(e.target.value) || 0 })}
-          />
-        </label>
-        <label className="field">
-          <span className="field-label">扫描深度</span>
-          <input
-            type="number"
-            value={entry.scanDepth}
-            onChange={e => onChange({ scanDepth: Number(e.target.value) || 0 })}
-          />
-        </label>
-      </div>
+        <div className="grid-2">
+          <Field label="关键词" hint="逗号分隔">
+            <input
+              value={entry.keys.join(", ")}
+              onChange={e =>
+                onChange({
+                  keys: e.target.value
+                    .split(",")
+                    .map(s => s.trim())
+                    .filter(Boolean),
+                })
+              }
+              placeholder="图书馆, 旧书"
+            />
+          </Field>
+          <Field label="次要关键词" hint="逗号分隔">
+            <input
+              value={entry.secondaryKeys.join(", ")}
+              onChange={e =>
+                onChange({
+                  secondaryKeys: e.target.value
+                    .split(",")
+                    .map(s => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </Field>
+        </div>
 
-      <div className="row gap">
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={entry.useRegex}
-            onChange={e => onChange({ useRegex: e.target.checked })}
+        <Field label="内容">
+          <textarea
+            rows={5}
+            value={entry.content}
+            onChange={e => onChange({ content: e.target.value })}
+            placeholder="命中关键词时要插入的设定……"
           />
-          关键词为正则
-        </label>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={entry.caseSensitive}
-            onChange={e => onChange({ caseSensitive: e.target.checked })}
-          />
-          区分大小写
-        </label>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={entry.selective}
-            onChange={e => onChange({ selective: e.target.checked })}
-          />
-          需要次关键词同时命中
-        </label>
-      </div>
+        </Field>
 
-      <label className="field">
-        <span className="field-label">内容</span>
-        <textarea
-          rows={5}
-          value={entry.content}
-          onChange={e => onChange({ content: e.target.value })}
-        />
-      </label>
-    </div>
+        <details className="entry-adv">
+          <summary>进阶设置</summary>
+          <div className="entry-adv-body">
+            <div className="grid-4">
+              <Field label="插入位置">
+                <select
+                  value={entry.position}
+                  onChange={e => onChange({ position: e.target.value as LorebookPosition })}
+                >
+                  {POSITIONS.map(p => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              {showDepth && (
+                <>
+                  <Field label="注入深度">
+                    <input
+                      type="number"
+                      value={entry.insertionDepth}
+                      onChange={e => onChange({ insertionDepth: Number(e.target.value) || 0 })}
+                    />
+                  </Field>
+                  <Field label="注入角色">
+                    <select
+                      value={entry.role}
+                      onChange={e => onChange({ role: e.target.value as LorebookRole })}
+                    >
+                      {ROLES.map(r => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </>
+              )}
+
+              <Field label="优先级">
+                <input
+                  type="number"
+                  value={entry.insertionOrder}
+                  onChange={e => onChange({ insertionOrder: Number(e.target.value) || 0 })}
+                />
+              </Field>
+              <Field label="扫描深度">
+                <input
+                  type="number"
+                  value={entry.scanDepth}
+                  onChange={e => onChange({ scanDepth: Number(e.target.value) || 0 })}
+                />
+              </Field>
+            </div>
+
+            <div className="scope-row">
+              <Check checked={entry.useRegex} onChange={v => onChange({ useRegex: v })}>
+                关键词按正则匹配
+              </Check>
+              <Check checked={entry.caseSensitive} onChange={v => onChange({ caseSensitive: v })}>
+                区分大小写
+              </Check>
+              <Check checked={entry.selective} onChange={v => onChange({ selective: v })}>
+                需要次要关键词同时命中
+              </Check>
+            </div>
+          </div>
+        </details>
+      </div>
+    </details>
   );
 }
