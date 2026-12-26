@@ -33,6 +33,10 @@ import { AiChatPanel } from "./components/AiChatPanel";
 import { ChecklistPanel } from "./components/ChecklistPanel";
 import { Toaster } from "./components/Toaster";
 import { toast } from "./ui/toast";
+import { clearRecent, listRecent, pushRecent, removeRecent, timeAgo } from "./io/recent";
+import type { RecentCard } from "./io/recent";
+import { defaultVersionName, saveVersion } from "./io/versions";
+import { VersionsPanel } from "./components/VersionsPanel";
 import { AiOrb } from "./components/AiOrb";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
@@ -50,6 +54,7 @@ type TabId =
   | "stats"
   | "chat"
   | "checklist"
+  | "versions"
   | "preset"
   | "regex"
   | "toolbox"
@@ -69,6 +74,7 @@ const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[]
   { id: "regex", label: "替换规则", icon: "code", group: "adv" },
   { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
   { id: "checklist", label: "清单执行", icon: "check", group: "adv" },
+  { id: "versions", label: "版本历史", icon: "layers", group: "adv" },
   { id: "ai", label: "AI 设置", icon: "plug", group: "adv" },
 ];
 
@@ -80,6 +86,9 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [ai, setAi] = useState<AiSettings>(loadSettings);
+  const [recents, setRecents] = useState<RecentCard[]>(listRecent);
+  const [exportAsk, setExportAsk] = useState<{ targets: ("card" | "rikka")[] } | null>(null);
+  const [verName, setVerName] = useState("");
   const dragDepth = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -149,6 +158,8 @@ export default function App() {
           }
         }
         replaceWorkspace(ws, warns);
+        pushRecent(ws);
+        setRecents(listRecent());
         if (pendingAi) setAi(pendingAi);
         setTab(nextTab);
       } catch (e) {
@@ -243,6 +254,20 @@ export default function App() {
    * 导出（同一份源数据，两种格式）。
    * 导出前读回校验，任何一项不过就不写文件。
    */
+  const askExport = (targets: ("card" | "rikka")[]) => {
+    setExportAsk({ targets });
+    setVerName(defaultVersionName());
+  };
+
+  const confirmExport = () => {
+    if (!exportAsk) return;
+    const v = saveVersion(workspace, verName);
+    toast(`已存一份版本：${v.name}`, "ok");
+    const targets = exportAsk.targets;
+    setExportAsk(null);
+    void runExport(targets);
+  };
+
   const runExport = async (targets: ("card" | "rikka")[]) => {
     const baseName = safeFilename(workspace.characterName || "character");
     const files: { name: string; content: unknown }[] = [];
@@ -295,6 +320,12 @@ export default function App() {
     const lb = workspace.lorebooks[idx];
     if (!lb) return;
     downloadJson(`${lb.name || "lorebook"}.lorebook.json`, buildLorebookExport(lb));
+  };
+
+  const openRecent = (r: RecentCard) => {
+    replaceWorkspace(r.workspace, []);
+    setTab("identity");
+    toast(`已载入：${r.name}`, "ok");
   };
 
   const resetAll = () => {
@@ -368,6 +399,8 @@ export default function App() {
             onOpenAiSettings={() => setTab("ai")}
           />
         );
+      case "versions":
+        return <VersionsPanel workspace={workspace} dispatch={dispatch} />;
       case "ai":
         return <AiSettingsPanel ai={ai} setAi={setAi} />;
       case "preset":
@@ -435,7 +468,19 @@ export default function App() {
       )}
 
       {empty ? (
-        <Welcome onPickClick={openPicker} />
+        <Welcome
+          onPickClick={openPicker}
+          recents={recents}
+          onOpenRecent={openRecent}
+          onRemoveRecent={id => {
+            removeRecent(id);
+            setRecents(listRecent());
+          }}
+          onClearRecent={() => {
+            clearRecent();
+            setRecents([]);
+          }}
+        />
       ) : (
         <div className="shell">
           <aside className="rail">
@@ -476,17 +521,17 @@ export default function App() {
             <div className="rail-actions">
               <button
                 className="btn primary block"
-                onClick={() => void runExport(["card", "rikka"])}
+                onClick={() => askExport(["card", "rikka"])}
                 title="同一份数据，同时导出 .card.json 和 .rikka.json"
               >
                 <Icon name="export" size={15} />
                 导出（.card.json + .rikka.json）
               </button>
               <div className="export-pair">
-                <button className="btn block sm" onClick={() => void runExport(["card"])}>
+                <button className="btn block sm" onClick={() => askExport(["card"])}>
                   只要 .card.json
                 </button>
-                <button className="btn block sm" onClick={() => void runExport(["rikka"])}>
+                <button className="btn block sm" onClick={() => askExport(["rikka"])}>
                   只要 .rikka.json
                 </button>
               </div>
@@ -517,13 +562,62 @@ export default function App() {
         </div>
       )}
 
+      {exportAsk && (
+        <div className="modal-veil" onClick={() => setExportAsk(null)}>
+          <div
+            className="modal"
+            style={{ width: "min(460px, 100%)" }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <strong>给这次导出起个名字</strong>
+              <button className="icon-btn" onClick={() => setExportAsk(null)} title="关闭">
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <p className="note">
+              这个名字会记进「版本历史」，以后想回退时找得到。名字可以随便起，比如「改了性格之后」。
+            </p>
+            <input
+              autoFocus
+              value={verName}
+              onChange={e => setVerName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") confirmExport();
+              }}
+              placeholder="版本名字"
+            />
+            <div className="modal-foot">
+              <button className="btn ghost" onClick={() => setExportAsk(null)}>
+                取消
+              </button>
+              <button className="btn primary" onClick={confirmExport}>
+                确定并下载
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <Toaster />
       <AiOrb />
     </div>
   );
 }
 
-function Welcome({ onPickClick }: { onPickClick: () => void }) {
+function Welcome({
+  onPickClick,
+  recents,
+  onOpenRecent,
+  onRemoveRecent,
+  onClearRecent,
+}: {
+  onPickClick: () => void;
+  recents: RecentCard[];
+  onOpenRecent: (r: RecentCard) => void;
+  onRemoveRecent: (id: string) => void;
+  onClearRecent: () => void;
+}) {
   return (
     <main className="welcome">
       <div className="welcome-card">
@@ -562,6 +656,46 @@ function Welcome({ onPickClick }: { onPickClick: () => void }) {
             </div>
           </div>
         </div>
+
+        {recents.length > 0 && (
+          <div className="recent">
+            <div className="recent-head">
+              <span className="recent-title">之前导入过的卡</span>
+              <span className="spacer" />
+              <button className="btn sm ghost" onClick={onClearRecent}>
+                清空
+              </button>
+            </div>
+            <div className="recent-list">
+              {recents.map(r => (
+                <div key={r.id} className="recent-item">
+                  <button className="recent-main" onClick={() => onOpenRecent(r)}>
+                    {r.workspace.avatarDataUrl ? (
+                      <img className="recent-avatar" src={r.workspace.avatarDataUrl} alt="" />
+                    ) : (
+                      <span className="recent-avatar blank">{(r.name || "?").slice(0, 1)}</span>
+                    )}
+                    <span className="recent-id">
+                      <span className="recent-name">{r.name}</span>
+                      <span className="recent-meta">
+                        {sourceLabel(r.sourceSpec)} · {timeAgo(r.savedAt)}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    className="icon-btn"
+                    title="从记录里删掉"
+                    onClick={() => onRemoveRecent(r.id)}
+                  >
+                    <Icon name="x" size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p className="recent-hint">记录存在你自己的浏览器里，最多 8 条。点一下就接着上次改。</p>
+          </div>
+        )}
+
       </div>
     </main>
   );
