@@ -21,7 +21,7 @@ function loadTurns(): ChatTurn[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as ChatTurn[];
     if (!Array.isArray(parsed)) return [];
-    return parsed.slice(-KEEP);
+    return parsed.slice(-KEEP).map(t => ({ ...t, images: undefined }));
   } catch {
     return [];
   }
@@ -56,7 +56,10 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(turns.slice(-KEEP)));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(turns.slice(-KEEP).map(t => ({ ...t, images: undefined }))),
+      );
     } catch {
       /* 存不下就算了 */
     }
@@ -77,8 +80,8 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     }
   };
 
-  const send = async () => {
-    const text = input.trim() || (images.length > 0 ? "看看这张图。" : "");
+  const send = async (override?: string) => {
+    const text = (override ?? input).trim() || (images.length > 0 ? "看看这张图。" : "");
     if (!text || busy) return;
     if (!provider) {
       setError("还没配置 AI 接口，先去「AI 设置」填一个。");
@@ -92,7 +95,7 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     setImages([]);
     setTurns([
       ...history,
-      { role: "user", content: sentImages.length > 0 ? `${text}（附了 ${sentImages.length} 张图）` : text },
+      { role: "user", content: text, images: sentImages.length ? sentImages : undefined },
     ]);
     setBusy(true);
 
@@ -110,10 +113,14 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
   };
 
   const applyEdit = (turnIdx: number, editIdx: number, edit: ChatEdit) => {
-    const before = currentTextFor(workspace, edit);
+    const before = edit.find ?? currentTextFor(workspace, edit);
     const next = applyChatEdit(workspace, edit);
     if (!next) {
-      setError(`这条改不了：没找到 ${edit.label}（世界书条目名可能对不上）`);
+      setError(
+        edit.find
+          ? `这条改不了：原文里找不到「${edit.find.slice(0, 24)}…」——多半已经被改过了，让它重新给一次。`
+          : `这条改不了：没找到 ${edit.label}（世界书条目名可能对不上）`,
+      );
       return;
     }
     setError(null);
@@ -130,7 +137,7 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     let cur = workspace;
     const infos: Record<string, AppliedInfo> = {};
     edits.forEach((e, j) => {
-      const before = currentTextFor(cur, e);
+      const before = e.find ?? currentTextFor(cur, e);
       const next = applyChatEdit(cur, e);
       if (next) {
         cur = next;
@@ -223,6 +230,13 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
         {turns.map((t, i) => (
           <div key={i} className={`chat-msg ${t.role}`}>
             <span className="chat-role">{t.role === "user" ? "你" : "柚溪"}</span>
+            {t.images && t.images.length > 0 && (
+              <div className="chat-thumbs">
+                {t.images.map((img, k) => (
+                  <img key={k} src={`data:${img.mime};base64,${img.data}`} alt="" />
+                ))}
+              </div>
+            )}
             <div className="chat-bubble">{t.content}</div>
 
             {t.edits && t.edits.length > 0 && (
@@ -269,12 +283,20 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
                     <div key={j} className="chat-edit">
                       <div className="chat-edit-head">
                         <span className="tag">{e.label}</span>
+                        <span className="tag muted">{e.find ? "小改" : "整段"}</span>
                         <span className="spacer" />
                         <button className="btn sm primary" onClick={() => applyEdit(i, j, e)}>
                           应用
                         </button>
                       </div>
-                      <pre className="chat-edit-body">{e.content}</pre>
+                      {e.find ? (
+                        <div className="chat-edit-body patch">
+                          <div className="patch-del">− {e.find}</div>
+                          <div className="patch-add">+ {e.content}</div>
+                        </div>
+                      ) : (
+                        <pre className="chat-edit-body">{e.content}</pre>
+                      )}
                     </div>
                   );
                 })}
@@ -290,6 +312,28 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
           </div>
         )}
       </div>
+
+      {turns.length > 0 && (
+        <div className="chat-quick">
+          <button className="btn sm" onClick={() => void send("继续下一条")} disabled={busy}>
+            继续下一条 →
+          </button>
+          <button
+            className="btn sm"
+            onClick={() => void send("先把我给的清单完整列一遍，编号写清楚，先别改")}
+            disabled={busy}
+          >
+            先列出清单
+          </button>
+          <button
+            className="btn sm ghost"
+            onClick={() => void send("刚才那条不对，重来一次")}
+            disabled={busy}
+          >
+            这条重做
+          </button>
+        </div>
+      )}
 
       <div className="chat-attach">
           <input

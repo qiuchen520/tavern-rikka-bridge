@@ -61,10 +61,10 @@ const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[]
   { id: "diagnose", label: "诊断优化", icon: "pulse", group: "edit" },
   { id: "stats", label: "统计", icon: "chart", group: "edit" },
   { id: "chat", label: "AI 助手", icon: "assistant", group: "edit" },
-  { id: "checklist", label: "清单执行", icon: "check", group: "edit" },
   { id: "preset", label: "预设消息", icon: "layers", group: "adv" },
   { id: "regex", label: "替换规则", icon: "code", group: "adv" },
   { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
+  { id: "checklist", label: "清单执行", icon: "check", group: "adv" },
   { id: "ai", label: "AI 设置", icon: "plug", group: "adv" },
 ];
 

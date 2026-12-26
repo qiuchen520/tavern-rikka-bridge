@@ -6,7 +6,10 @@ import { buildCardContext } from "./generate";
 export interface ChatEdit {
   /** 目标标识：first_mes / block:xxx / entry:名字 / add:alternate */
   target: string;
+  /** 替换后的文字（补丁模式下就是要换上去的那段） */
   content: string;
+  /** 补丁模式：原文里要被换掉的那一小段（一字不差）。没有这个就是整段替换 */
+  find?: string;
   /** 给人看的说明 */
   label: string;
 }
@@ -16,8 +19,8 @@ export interface ChatTurn {
   content: string;
   edits?: ChatEdit[];
   applied?: boolean;
-  /** 应用失败时的原因 */
-  applyError?: string;
+  /** 用户随这条消息发的图片（不落 localStorage） */
+  images?: ChatImage[];
 }
 
 const EDIT_MARK = "<<<EDIT>>>";
@@ -31,6 +34,15 @@ const PERSONA = `你叫「柚溪」，是用户的写作搭子。
 
 你懂 SillyTavern 的全部制作机制（世界书 / 正则 / 开场白 / 设定块），但只在用户问到时才展开。
 中文，能用日常口语就别端着。`;
+
+const SCREENSHOT_RULES = `
+【用户发清单截图时怎么干】
+用户可能直接甩一张修改清单的截图／照片。照着下面顺序来：
+1) 先把图里的条目**完整抄成编号列表**（一行一条，原话照抄，不要改写、不要合并、不要漏）。
+2) 然后从第 1 条开始：**一次只改一条**，回复里说清这一条你改了什么，并附上这一条的 edits。
+3) 等用户点「应用」后说「继续」／「下一条」，你再做第 2 条，以此类推。
+4) 某一条这张卡里没有相关内容，就直接说"这条跳过"并说明原因，接着做下一条。
+5) 不要把整张清单一次性全部改完。`;
 
 const EDIT_RULES = `
 【你可以直接改这张卡】
@@ -49,15 +61,27 @@ target 只能用这几种：
 - entry:条目名字 —— 某个世界书条目的内容（名字要跟下面世界书里写的一致）
 - add:alternate —— 新增一条备选开场白
 
+【怎么给改动：优先打补丁，别整段重抄】
+能用补丁就用补丁——只写「原文里要换掉的那一小句」+「换成什么」：
+{"target":"block:description","find":"她很喜欢下雨天","content":"她只在下雨天出门"}
+- find 必须是原文里一字不差的一小段（别太长，一两句就够），而且只出现一次
+- content 就是那句替换后的文字
+
+只有整段都要改（改动超过一半）、或者实在找不到能替换的片段，才用整段重写：
+{"target":"block:description","content":"整段新的完整内容"}
+
 规矩：
-- content 必须是改写后的【完整内容】，不是 diff，不要省略号
-- 一次最多改 3 处
+- 补丁模式下 content 只写替换的那一小段，别把整段又抄一遍（会截断）
+- 按清单逐条改的时候：**一次回复只改一条（一个 edit）**
+- 普通请求里一次最多改 3 处
 - 拿不准用户想要什么就先问，别硬改
 - 改之前先用一两句话说明你改了什么`;
 
 export function buildSystemPrompt(ws: WorkspaceState): string {
   const ctx = buildCardContext(ws);
   return `${PERSONA}
+
+${SCREENSHOT_RULES}
 
 ${EDIT_RULES}
 
@@ -81,6 +105,7 @@ function labelFor(target: string, ws: WorkspaceState): string {
 interface RawEdit {
   target?: string;
   content?: string;
+  find?: string;
 }
 
 /** 把模型回复拆成「正文 + 要改的地方」。 */
@@ -99,6 +124,7 @@ export function parseReply(raw: string, ws: WorkspaceState): { text: string; edi
       edits.push({
         target: e.target,
         content: e.content,
+        find: typeof e.find === "string" && e.find.trim() ? e.find : undefined,
         label: labelFor(e.target, ws),
       });
     }
@@ -116,7 +142,7 @@ export async function sendChat(
   const messages: ChatMessage[] = [{ role: "system", content: buildSystemPrompt(ws) }];
 
   for (const turn of history.slice(-12)) {
-    messages.push({ role: turn.role, content: turn.content });
+    messages.push({ role: turn.role, content: turn.content, images: turn.images });
   }
   messages.push({ role: "user", content: userText, images });
 
@@ -128,8 +154,22 @@ export async function sendChat(
 // 应用改动
 // ============================================================
 
+function fitPatch(current: string, find: string, replace: string): string | null {
+  const idx = current.indexOf(find);
+  if (idx < 0) return null;
+  return current.slice(0, idx) + replace + current.slice(idx + find.length);
+}
+
 export function applyChatEdit(ws: WorkspaceState, edit: ChatEdit): WorkspaceState | null {
   const t = edit.target;
+
+  // 补丁模式：只替换原文里的一小段
+  if (edit.find && t !== "add:alternate") {
+    const current = currentTextFor(ws, edit);
+    const patched = fitPatch(current, edit.find, edit.content);
+    if (patched === null) return null; // 原文里找不到那段 → 应用不了
+    return applyChatEdit(ws, { target: t, content: patched, label: edit.label });
+  }
 
   if (t === "first_mes") {
     return { ...ws, characterFirstMes: edit.content };

@@ -40,7 +40,7 @@ interface RawResult {
   index?: number;
   status?: string;
   summary?: string;
-  edits?: { target?: string; content?: string }[];
+  edits?: { target?: string; content?: string; find?: string }[];
 }
 
 const EDIT_RULES = `【你可以直接改这张卡】
@@ -147,9 +147,10 @@ export async function runChecklist(
           const edit: ChatEdit = {
             target: e.target,
             content: e.content,
+            find: typeof e.find === "string" && e.find.trim() ? e.find : undefined,
             label: e.target,
           };
-          const before = currentTextFor(cur, edit);
+          const before = edit.find ?? currentTextFor(cur, edit);
           const next = applyChatEdit(cur, edit);
           if (!next) continue;
           cur = next;
