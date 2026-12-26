@@ -113,7 +113,7 @@ ${lines}
   const issues: Issue[] = [];
   const byIndex = new Map<number, FlatEntry>(flat.map(f => [f.index, f]));
 
-  findings.forEach((f, i) => {
+  findings.forEach(f => {
     if (!f) return;
 
     if (f.type === "merge" && Array.isArray(f.ids)) {
