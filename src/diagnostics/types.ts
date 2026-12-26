@@ -29,6 +29,23 @@ export interface AiFix {
   suggestion: string;
 }
 
+/** 需要改动世界书结构的 AI 操作（不是简单换一段文字）。 */
+export type AiOp =
+  | {
+      kind: "merge";
+      lorebookId: string;
+      entryIds: string[];
+      problem: string;
+      suggestion: string;
+    }
+  | {
+      kind: "rekey";
+      lorebookId: string;
+      entryId: string;
+      problem: string;
+      suggestion: string;
+    };
+
 export interface Issue {
   id: string;
   severity: Severity;
@@ -38,6 +55,7 @@ export interface Issue {
   fixId?: FixId;
   fixPayload?: FixPayload;
   ai?: AiFix;
+  aiOp?: AiOp;
 }
 
 export interface CheckResult {

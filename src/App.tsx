@@ -26,6 +26,7 @@ import { LorebookPanel } from "./components/LorebookPanel";
 import { ToolboxPanel } from "./components/ToolboxPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { StatsPanel } from "./components/StatsPanel";
+import { AiChatPanel } from "./components/AiChatPanel";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
 import { loadSettings, saveSettings } from "./ai/settings";
@@ -40,6 +41,7 @@ type TabId =
   | "lorebook"
   | "diagnose"
   | "stats"
+  | "chat"
   | "preset"
   | "regex"
   | "toolbox"
@@ -54,6 +56,7 @@ const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[]
   { id: "lorebook", label: "世界书", icon: "book", group: "edit" },
   { id: "diagnose", label: "诊断优化", icon: "pulse", group: "edit" },
   { id: "stats", label: "统计", icon: "chart", group: "edit" },
+  { id: "chat", label: "AI 助手", icon: "assistant", group: "edit" },
   { id: "preset", label: "预设消息", icon: "layers", group: "adv" },
   { id: "regex", label: "替换规则", icon: "code", group: "adv" },
   { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
@@ -311,6 +314,15 @@ export default function App() {
         );
       case "stats":
         return <StatsPanel workspace={workspace} dispatch={dispatch} />;
+      case "chat":
+        return (
+          <AiChatPanel
+            workspace={workspace}
+            dispatch={dispatch}
+            ai={ai}
+            onOpenAiSettings={() => setTab("ai")}
+          />
+        );
       case "ai":
         return <AiSettingsPanel ai={ai} setAi={setAi} />;
       case "preset":

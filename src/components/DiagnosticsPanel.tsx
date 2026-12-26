@@ -6,7 +6,9 @@ import type { AiSettings } from "../ai/settings";
 import { activeProvider } from "../ai/settings";
 import { runRuleChecks } from "../diagnostics/checks";
 import { applyAllFixes, applyFix } from "../diagnostics/fixes";
-import { aiConsistencyCheck, aiRewrite, applyAiText, targetLabel, targetText } from "../diagnostics/aiChecks";
+import { aiConsistencyCheck } from "../diagnostics/aiChecks";
+import { aiWorldbookCheck } from "../diagnostics/aiWorldbook";
+import { originalFor, resolveAiIssue } from "../diagnostics/aiResolve";
 import { countBySeverity, scoreOf } from "../diagnostics/types";
 import type { CheckResult, Issue } from "../diagnostics/types";
 import { Help, Icon } from "./ui";
@@ -31,6 +33,15 @@ interface Props {
   onOpenAiSettings: () => void;
 }
 
+interface AiModalState {
+  issue: Issue;
+  original: string;
+  preview: string;
+  loading: boolean;
+  error: string | null;
+  next: { ws: WorkspaceState; label: string } | null;
+}
+
 export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props) {
   const ruleResults = useMemo(() => runRuleChecks(workspace), [workspace]);
   const [aiResults, setAiResults] = useState<CheckResult[]>([]);
@@ -39,23 +50,21 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
   const [undoStack, setUndoStack] = useState<{ label: string; ws: WorkspaceState }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [aiRunning, setAiRunning] = useState(false);
+  const [aiStage, setAiStage] = useState("");
   const [looping, setLooping] = useState(false);
   const [loopLog, setLoopLog] = useState<LoopRound[]>([]);
   const stopRef = useRef(false);
 
-  const [modal, setModal] = useState<{
-    issue: Issue;
-    original: string;
-    rewritten: string;
-    loading: boolean;
-    error: string | null;
-  } | null>(null);
+  const [modal, setModal] = useState<AiModalState | null>(null);
 
   const results = useMemo(() => [...ruleResults, ...aiResults], [ruleResults, aiResults]);
   const score = scoreOf(results);
   const counts = countBySeverity(results);
   const fixableCount = results.reduce((n, r) => n + r.issues.filter(i => i.fixId).length, 0);
-  const aiFixableCount = results.reduce((n, r) => n + r.issues.filter(i => i.ai).length, 0);
+  const aiFixableCount = results.reduce(
+    (n, r) => n + r.issues.filter(i => i.ai || i.aiOp).length,
+    0,
+  );
 
   const provider = activeProvider(ai);
 
@@ -86,6 +95,7 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
     dispatch({ type: "REPLACE", workspace: last.ws });
   };
 
+  // ===== AI 深度体检：角色一致性 + 世界书 =====
   const runAiCheck = async () => {
     if (!provider) {
       setError("还没配置 AI 接口，先去「AI 设置」填一个。");
@@ -93,30 +103,43 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
     }
     setAiRunning(true);
     setError(null);
+    const out: CheckResult[] = [];
+    const errs: string[] = [];
+
+    setAiStage("角色一致性");
     try {
-      const r = await aiConsistencyCheck(provider, workspace);
-      setAiResults([r]);
+      out.push(await aiConsistencyCheck(provider, workspace));
     } catch (e) {
-      setError("AI 体检失败：" + (e as Error).message);
-    } finally {
-      setAiRunning(false);
+      errs.push("角色一致性：" + (e as Error).message);
     }
+
+    setAiStage("世界书");
+    try {
+      out.push(await aiWorldbookCheck(provider, workspace));
+    } catch (e) {
+      errs.push("世界书：" + (e as Error).message);
+    }
+
+    setAiResults(out);
+    if (errs.length > 0) setError("AI 体检部分失败 —— " + errs.join("；"));
+    setAiStage("");
+    setAiRunning(false);
   };
 
-  const requestRewrite = async (issue: Issue) => {
-    if (!issue.ai || !provider) return;
-    const text = await aiRewrite(
-      provider,
-      targetText(workspace, issue.ai.target),
-      targetLabel(issue.ai.target),
-      issue.ai.problem,
-      issue.ai.suggestion,
+  // ===== 单条 AI 修复（文本改写 / 合并条目 / 重设关键词）=====
+  const requestResolve = async (issue: Issue) => {
+    if (!provider) return;
+    const res = await resolveAiIssue(provider, workspace, issue);
+    if (!res) throw new Error("这条没有可应用的结果");
+    setModal(m =>
+      m
+        ? { ...m, loading: false, preview: res.preview, next: { ws: res.ws, label: res.label } }
+        : m,
     );
-    setModal(m => (m ? { ...m, rewritten: text, loading: false, error: null } : m));
   };
 
   const openAiFix = async (issue: Issue) => {
-    if (!issue.ai) return;
+    if (!issue.ai && !issue.aiOp) return;
     if (!provider) {
       setError("还没配置 AI 接口，先去「AI 设置」填一个。");
       return;
@@ -124,13 +147,14 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
     setError(null);
     setModal({
       issue,
-      original: targetText(workspace, issue.ai.target),
-      rewritten: "",
+      original: originalFor(workspace, issue),
+      preview: "",
       loading: true,
       error: null,
+      next: null,
     });
     try {
-      await requestRewrite(issue);
+      await requestResolve(issue);
     } catch (e) {
       setModal(m => (m ? { ...m, loading: false, error: (e as Error).message } : m));
     }
@@ -138,22 +162,21 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
 
   const regenerate = async () => {
     if (!modal) return;
-    setModal({ ...modal, loading: true, rewritten: "", error: null });
+    setModal({ ...modal, loading: true, preview: "", next: null, error: null });
     try {
-      await requestRewrite(modal.issue);
+      await requestResolve(modal.issue);
     } catch (e) {
       setModal(m => (m ? { ...m, loading: false, error: (e as Error).message } : m));
     }
   };
 
-  const applyRewrite = () => {
-    if (!modal || !modal.issue.ai || !modal.rewritten) return;
-    const next = applyAiText(workspace, modal.issue.ai.target, modal.rewritten);
-    mutate(next, `AI 改写「${targetLabel(modal.issue.ai.target)}」`);
+  const applyResolved = () => {
+    if (!modal || !modal.next) return;
+    mutate(modal.next.ws, modal.next.label);
     setModal(null);
   };
 
-  // ===== 自动迭代：规则修复 + AI 改写，循环到问题清干净或不再变化 =====
+  // ===== 自动迭代：规则修复 + AI 修复，循环到稳定 =====
   const runLoop = async () => {
     setLoopLog([]);
     setError(null);
@@ -170,11 +193,16 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
       let seed: Issue[] = [];
       if (provider) {
         try {
-          const r = await aiConsistencyCheck(provider, cur);
-          seed = r.issues;
-          setAiResults([r]);
+          setAiStage("角色一致性");
+          const r1 = await aiConsistencyCheck(provider, cur);
+          setAiStage("世界书");
+          const r2 = await aiWorldbookCheck(provider, cur);
+          seed = r1.issues.concat(r2.issues);
+          setAiResults([r1, r2]);
         } catch (e) {
           setError("AI 体检失败，这次只跑规则修复：" + (e as Error).message);
+        } finally {
+          setAiStage("");
         }
       }
 
@@ -203,27 +231,20 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
           }
         }
 
-        // 2) 剩下的交给 AI 改一条，下一轮再扫
-        const candidates = all.concat(seed).filter(i => i.ai && !handled.has(i.id));
+        // 2) 剩下的交给 AI 修一条，下一轮再扫
+        const candidates = all.concat(seed).filter(i => (i.ai || i.aiOp) && !handled.has(i.id));
         if (provider && budget > 0 && candidates.length > 0 && !stopRef.current) {
           const issue = candidates[0];
-          const fix = issue.ai;
-          if (fix) {
-            handled.add(issue.id);
-            try {
-              const text = await aiRewrite(
-                provider,
-                targetText(cur, fix.target),
-                targetLabel(fix.target),
-                fix.problem,
-                fix.suggestion,
-              );
-              cur = applyAiText(cur, fix.target, text);
+          handled.add(issue.id);
+          try {
+            const res = await resolveAiIssue(provider, cur, issue);
+            if (res) {
+              cur = res.ws;
               aiFixed += 1;
               budget -= 1;
-            } catch (e) {
-              setError("AI 改写失败：" + (e as Error).message);
             }
+          } catch (e) {
+            setError("AI 修复失败：" + (e as Error).message);
           }
         }
 
@@ -259,14 +280,15 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
               「一键修复」只处理能安全自动改的——比如优先级统一成 100、把没关键词的空条目改成常驻。
               <br />
               <br />
-              「AI 深度体检」会把四大字段丢给模型找逻辑矛盾，然后逐条给改写建议。
+              「AI 深度体检」跑两项：① 角色四大字段有没有自相矛盾 ② 世界书里有没有重复条目、
+              关键词打架、拆得太碎该合并的。
               <br />
               <br />
-              「自动迭代」= 规则修复 + AI 改写反复跑，直到问题清干净或者不再变化（最多 4 轮）。
+              「自动迭代」= 规则修复 + AI 修复反复跑，直到问题清干净或者不再变化（最多 4 轮，最多改 6 次 AI）。
               每一步都能撤销。
             </Help>
           </div>
-          <p className="panel-desc">找问题 → 能自动修的直接修 → 剩下的让 AI 改 → 再扫一遍，循环。</p>
+          <p className="panel-desc">找问题 → 能自动修的直接修 → 剩下的让 AI 改（改写 / 合并 / 换关键词）→ 再扫一遍。</p>
         </div>
 
         <div className="panel-actions">
@@ -277,18 +299,20 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
             className="btn sm"
             onClick={() => void runAiCheck()}
             disabled={aiRunning || looping}
+            title="角色一致性 + 世界书重复/关键词冲突"
           >
-            {aiRunning ? "AI 体检中…" : "AI 深度体检"}
+            {aiRunning ? `AI 体检中${aiStage ? " · " + aiStage : ""}…` : "AI 深度体检"}
           </button>
-          <button
-            className="btn sm primary"
-            onClick={() => void runLoop()}
-            disabled={looping}
-          >
+          <button className="btn sm primary" onClick={() => void runLoop()} disabled={looping}>
             {looping ? "迭代中…" : "自动迭代"}
           </button>
           {looping && (
-            <button className="btn sm ghost" onClick={() => { stopRef.current = true; }}>
+            <button
+              className="btn sm ghost"
+              onClick={() => {
+                stopRef.current = true;
+              }}
+            >
               停止
             </button>
           )}
@@ -383,9 +407,13 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
                           修复
                         </button>
                       )}
-                      {issue.ai && (
+                      {(issue.ai || issue.aiOp) && (
                         <button className="btn sm" onClick={() => void openAiFix(issue)}>
-                          AI 改写
+                          {issue.aiOp?.kind === "merge"
+                            ? "AI 合并"
+                            : issue.aiOp?.kind === "rekey"
+                              ? "AI 换关键词"
+                              : "AI 改写"}
                         </button>
                       )}
                     </div>
@@ -399,12 +427,19 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
 
       {modal && (
         <AiDiffModal
-          title={`AI 改写 · ${targetLabel(modal.issue.ai!.target)}`}
+          title={
+            modal.issue.aiOp?.kind === "merge"
+              ? `AI 合并 · ${modal.issue.location ?? ""}`
+              : modal.issue.aiOp?.kind === "rekey"
+                ? `AI 换关键词 · ${modal.issue.location ?? ""}`
+                : `AI 改写 · ${modal.issue.ai ? modal.issue.location ?? "" : ""}`
+          }
           original={modal.original}
-          rewritten={modal.rewritten}
+          rewritten={modal.preview}
           loading={modal.loading}
           error={modal.error}
-          onApply={applyRewrite}
+          applyLabel="应用"
+          onApply={applyResolved}
           onRegenerate={() => void regenerate()}
           onClose={() => setModal(null)}
         />

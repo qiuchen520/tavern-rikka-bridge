@@ -20,7 +20,8 @@ export type IconName =
   | "x"
   | "pulse"
   | "plug"
-  | "chart";
+  | "chart"
+  | "assistant";
 
 const ICONS: Record<IconName, ReactNode> = {
   user: (
@@ -99,6 +100,14 @@ const ICONS: Record<IconName, ReactNode> = {
   down: <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />,
   x: <path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8" />,
   pulse: <path d="M3 12h4l2.5-7 4 14L16 12h5" />,
+  assistant: (
+    <>
+      <path d="M20.5 11.6a7.6 7.6 0 0 1-7.6 7.6H7.4l-3.9 2.3v-5.2a7.6 7.6 0 0 1 3-10.2 7.6 7.6 0 0 1 14 5.5Z" />
+      <circle cx="9" cy="11.5" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="11.5" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="16" cy="11.5" r=".9" fill="currentColor" stroke="none" />
+    </>
+  ),
   chart: (
     <>
       <path d="M4 20h16" />

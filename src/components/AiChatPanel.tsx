@@ -1,0 +1,260 @@
+import { useEffect, useRef, useState } from "react";
+import type { Dispatch } from "react";
+import type { WorkspaceState } from "../types/model";
+import type { WorkspaceAction } from "../state/reducer";
+import type { AiSettings } from "../ai/settings";
+import { activeProvider } from "../ai/settings";
+import { applyChatEdit, sendChat } from "../ai/chat";
+import type { ChatEdit, ChatTurn } from "../ai/chat";
+import { Help, Icon } from "./ui";
+
+const STORAGE_KEY = "trb.chat";
+const KEEP = 60;
+
+function loadTurns(): ChatTurn[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ChatTurn[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(-KEEP);
+  } catch {
+    return [];
+  }
+}
+
+interface Props {
+  workspace: WorkspaceState;
+  dispatch: Dispatch<WorkspaceAction>;
+  ai: AiSettings;
+  onOpenAiSettings: () => void;
+}
+
+export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props) {
+  const [turns, setTurns] = useState<ChatTurn[]>(loadTurns);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [applied, setApplied] = useState<Record<string, boolean>>({});
+  const [undo, setUndo] = useState<WorkspaceState[]>([]);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const provider = activeProvider(ai);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(turns.slice(-KEEP)));
+    } catch {
+      /* 存不下就算了 */
+    }
+  }, [turns]);
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [turns, busy]);
+
+  const send = async () => {
+    const text = input.trim();
+    if (!text || busy) return;
+    if (!provider) {
+      setError("还没配置 AI 接口，先去「AI 设置」填一个。");
+      return;
+    }
+
+    setError(null);
+    const history = turns;
+    setInput("");
+    setTurns([...history, { role: "user", content: text }]);
+    setBusy(true);
+
+    try {
+      const res = await sendChat(provider, workspace, history, text);
+      setTurns(t => [...t, { role: "assistant", content: res.text, edits: res.edits }]);
+    } catch (e) {
+      setTurns(t => [
+        ...t,
+        { role: "assistant", content: "出错了：" + (e as Error).message },
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyEdit = (turnIdx: number, editIdx: number, edit: ChatEdit) => {
+    const next = applyChatEdit(workspace, edit);
+    if (!next) {
+      setError(`这条改不了：没找到 ${edit.label}（世界书条目名可能对不上）`);
+      return;
+    }
+    setError(null);
+    setUndo(u => [...u, workspace].slice(-10));
+    dispatch({ type: "REPLACE", workspace: next });
+    setApplied(a => ({ ...a, [`${turnIdx}-${editIdx}`]: true }));
+  };
+
+  const applyAll = (turnIdx: number, edits: ChatEdit[]) => {
+    let cur = workspace;
+    let ok = 0;
+    edits.forEach(e => {
+      const next = applyChatEdit(cur, e);
+      if (next) {
+        cur = next;
+        ok += 1;
+      }
+    });
+    if (ok === 0) {
+      setError("这些改动一个都没应用上");
+      return;
+    }
+    setUndo(u => [...u, workspace].slice(-10));
+    dispatch({ type: "REPLACE", workspace: cur });
+    setApplied(a => {
+      const next = { ...a };
+      edits.forEach((_, j) => {
+        next[`${turnIdx}-${j}`] = true;
+      });
+      return next;
+    });
+  };
+
+  const undoLast = () => {
+    if (undo.length === 0) return;
+    const last = undo[undo.length - 1];
+    setUndo(undo.slice(0, -1));
+    dispatch({ type: "REPLACE", workspace: last });
+  };
+
+  const newChat = () => {
+    if (turns.length > 0 && !confirm("清空当前对话？")) return;
+    setTurns([]);
+    setApplied({});
+    setError(null);
+  };
+
+  return (
+    <div className="panel chat-panel">
+      <div className="panel-head">
+        <div>
+          <div className="panel-title">
+            AI 助手
+            <Help title="怎么边聊边改">
+              直接跟它说要改什么，比如「把角色描述写具体一点」「帮我加一条世界书条目」。
+              <br />
+              <br />
+              它回你话的同时，会在下面列出想改的地方（改动前 → 改动后），点「应用」才会真的写进工作区。
+              不点就只是建议，不会动你的卡。
+              <br />
+              <br />
+              它能看到你当前整张卡（角色信息、设定、世界书），所以回答是照着这张卡来的。
+            </Help>
+          </div>
+          <p className="panel-desc">边聊边改：说完直接在下面的改动卡片上点「应用」。</p>
+        </div>
+
+        <div className="panel-actions">
+          {undo.length > 0 && (
+            <button className="btn sm ghost" onClick={undoLast}>
+              撤销上次应用
+            </button>
+          )}
+          <button className="btn sm" onClick={newChat}>
+            新对话
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="note red banner-row">
+          <span>{error}</span>
+          <span className="spacer" />
+          {!provider && (
+            <button className="btn sm" onClick={onOpenAiSettings}>
+              去填接口
+            </button>
+          )}
+          <button className="icon-btn" onClick={() => setError(null)} title="关闭">
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      )}
+
+      <div className="chat-box" ref={boxRef}>
+        {turns.length === 0 && (
+          <div className="chat-empty">
+            <strong>跟柚溪说点什么</strong>
+            <p>「把性格写具体一点」「开场白太干了，加个雨夜」「世界书里补一条地点设定」</p>
+          </div>
+        )}
+
+        {turns.map((t, i) => (
+          <div key={i} className={`chat-msg ${t.role}`}>
+            <span className="chat-role">{t.role === "user" ? "你" : "柚溪"}</span>
+            <div className="chat-bubble">{t.content}</div>
+
+            {t.edits && t.edits.length > 0 && (
+              <div className="chat-edits">
+                <div className="chat-edits-head">
+                  <span className="tag muted">想改 {t.edits.length} 处</span>
+                  <span className="spacer" />
+                  {t.edits.length > 1 &&
+                    !t.edits.every((_, j) => applied[`${i}-${j}`]) && (
+                      <button className="btn sm" onClick={() => applyAll(i, t.edits ?? [])}>
+                        全部应用
+                      </button>
+                    )}
+                </div>
+
+                {t.edits.map((e, j) => (
+                  <div key={j} className="chat-edit">
+                    <div className="chat-edit-head">
+                      <span className="tag">{e.label}</span>
+                      <span className="spacer" />
+                      {applied[`${i}-${j}`] ? (
+                        <span className="tag green">已应用</span>
+                      ) : (
+                        <button className="btn sm primary" onClick={() => applyEdit(i, j, e)}>
+                          应用
+                        </button>
+                      )}
+                    </div>
+                    <pre className="chat-edit-body">{e.content}</pre>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+
+        {busy && (
+          <div className="chat-msg assistant">
+            <span className="chat-role">柚溪</span>
+            <div className="chat-bubble typing">正在想……</div>
+          </div>
+        )}
+      </div>
+
+      <div className="chat-input">
+        <textarea
+          rows={2}
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          placeholder="想怎么改？（Ctrl + Enter 发送）"
+        />
+        <button
+          className="btn primary"
+          onClick={() => void send()}
+          disabled={busy || !input.trim()}
+        >
+          {busy ? "…" : "发送"}
+        </button>
+      </div>
+    </div>
+  );
+}

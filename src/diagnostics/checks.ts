@@ -351,6 +351,29 @@ export function checkWorldbook(ws: WorkspaceState): CheckResult {
     }
   }
 
+  // 内容完全一样的条目（复制粘贴留下的）
+  const seenContent = new Map<string, string>();
+  for (const lb of ws.lorebooks) {
+    for (const e of lb.entries) {
+      const body = e.content.trim();
+      if (!e.enabled || body.length < 20) continue;
+      const dupOf = seenContent.get(body);
+      if (dupOf) {
+        issues.push({
+          id: `wb:${e.id}:dupcontent`,
+          severity: "warning",
+          title: `条目「${e.name || "未命名"}」和「${dupOf}」内容一模一样`,
+          description: "重复条目会让同一段设定被注入两次，白烧 token。",
+          location: `《${lb.name}》${e.name || "未命名"}`,
+          fixId: "delete_entry",
+          fixPayload: { lorebookId: lb.id, entryId: e.id },
+        });
+      } else {
+        seenContent.set(body, e.name || "未命名");
+      }
+    }
+  }
+
   const errors = issues.filter(i => i.severity === "error").length;
   return {
     key: "worldbook",
@@ -405,6 +428,51 @@ export function checkKeywordConflicts(ws: WorkspaceState): CheckResult {
         location: (map.get(k) ?? []).map(l => l.name).join(" / "),
       });
     }
+  }
+
+  // 关键词互为包含：「图书」和「图书馆」会一起命中
+  const keyList = Array.from(map.keys());
+  for (let i = 0; i < keyList.length; i++) {
+    for (let j = i + 1; j < keyList.length; j++) {
+      const a = keyList[i];
+      const b = keyList[j];
+      if (a.length < 2 || b.length < 2) continue;
+      if (a.includes(b) || b.includes(a)) {
+        issues.push({
+          id: `kw:contain:${a}:${b}`,
+          severity: "warning",
+          title: `关键词「${a}」和「${b}」互相包含`,
+          description: "长的那个一出现，短的那个也会同时命中，等于一句话激活两个条目。",
+          location: [a, b]
+            .map(k => (map.get(k) ?? []).map(l => l.name).join(" / "))
+            .join("  ↔  "),
+        });
+      }
+    }
+  }
+
+  // 两个条目共用 2 个以上关键词 → 基本是同一条内容被拆开了
+  const pairHits = new Map<string, { a: string; b: string; n: number }>();
+  for (const list of map.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const [x, y] = list[i].id < list[j].id ? [list[i], list[j]] : [list[j], list[i]];
+        const key = `${x.id}|${y.id}`;
+        const cur = pairHits.get(key);
+        if (cur) cur.n += 1;
+        else pairHits.set(key, { a: x.name, b: y.name, n: 1 });
+      }
+    }
+  }
+  for (const [key, hit] of pairHits) {
+    if (hit.n < 2) continue;
+    issues.push({
+      id: `kw:overlap:${key}`,
+      severity: "warning",
+      title: `「${hit.a}」和「${hit.b}」共用了 ${hit.n} 个关键词`,
+      description: "这两个条目几乎总是同时触发，多半是内容该合并成一条。",
+      location: `${hit.a} ↔ ${hit.b}`,
+    });
   }
 
   return {
