@@ -2,19 +2,40 @@ import type { PanelProps } from "./types";
 import type { RegexEntry } from "../types/model";
 import { Check, Help, Icon } from "./ui";
 
-export function RegexPanel({ workspace, dispatch }: PanelProps) {
-  const addHtmlTagRegex = () => {
-    dispatch({
-      type: "ADD_REGEX",
-      preset: {
-        name: "正文隐藏html标签",
-        findRegex: "<\\/?[a-zA-Z][a-zA-Z0-9-]*[^>]*>",
-        replaceString: "",
-        scope: { user: false, assistant: true, display: true },
-      },
-    });
-  };
+const TEMPLATES: { name: string; findRegex: string; replaceString: string; scope: { user: boolean; assistant: boolean; display: boolean } }[] = [
+  {
+    name: "隐藏 HTML 标签",
+    findRegex: "<\\/?[a-zA-Z][a-zA-Z0-9-]*[^>]*>",
+    replaceString: "",
+    scope: { user: false, assistant: true, display: true },
+  },
+  {
+    name: "隐藏思维链 <Analysis>",
+    findRegex: "<Analysis>[\\s\\S]*?<\\/Analysis>",
+    replaceString: "",
+    scope: { user: true, assistant: true, display: false },
+  },
+  {
+    name: "折叠变量更新 <UpdateVariable>",
+    findRegex: "<UpdateVariable>[\\s\\S]*?<\\/UpdateVariable>",
+    replaceString: "<details><summary>变量更新</summary>$&</details>",
+    scope: { user: false, assistant: true, display: true },
+  },
+  {
+    name: "删除多余空行",
+    findRegex: "\\n{3,}",
+    replaceString: "\\n\\n",
+    scope: { user: false, assistant: true, display: true },
+  },
+  {
+    name: "移除 {{user}} 占位符",
+    findRegex: "\\{\\{user\\}\\}\\s*[:：]?\\s*",
+    replaceString: "",
+    scope: { user: true, assistant: true, display: false },
+  },
+];
 
+export function RegexPanel({ workspace, dispatch }: PanelProps) {
   return (
     <div className="panel">
       <div className="panel-head">
@@ -31,13 +52,29 @@ export function RegexPanel({ workspace, dispatch }: PanelProps) {
           <p className="panel-desc">自动改写文本的正则规则。</p>
         </div>
         <div className="panel-actions">
-          <button className="btn sm" onClick={addHtmlTagRegex}>
-            常用：隐藏 HTML 标签
-          </button>
           <button className="btn sm" onClick={() => dispatch({ type: "ADD_REGEX" })}>
             <Icon name="plus" size={14} />
             新增规则
           </button>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <span className="card-title">常用模板</span>
+          <span className="tag muted">点一下就加一条</span>
+        </div>
+        <div className="tpl-row">
+          {TEMPLATES.map(t => (
+            <button
+              key={t.name}
+              className="btn sm"
+              onClick={() => dispatch({ type: "ADD_REGEX", preset: t })}
+            >
+              <Icon name="plus" size={13} />
+              {t.name}
+            </button>
+          ))}
         </div>
       </div>
 

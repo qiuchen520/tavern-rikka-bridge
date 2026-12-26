@@ -31,6 +31,11 @@ export type WorkspaceAction =
   | { type: "UPDATE_LOREBOOK"; id: string; patch: Partial<Lorebook> }
   | { type: "REMOVE_LOREBOOK"; id: string }
   | { type: "ADD_LOREBOOK_ENTRY"; lorebookId: string }
+  | {
+      type: "ADD_LOREBOOK_ENTRIES";
+      lorebookId: string;
+      entries: { name: string; keys: string[]; content: string }[];
+    }
   | { type: "UPDATE_LOREBOOK_ENTRY"; lorebookId: string; entryId: string; patch: Partial<LorebookEntry> }
   | { type: "REMOVE_LOREBOOK_ENTRY"; lorebookId: string; entryId: string };
 
@@ -209,6 +214,37 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
                     useRegex: false,
                     scanDepth: 0,
                   },
+                ],
+              }
+            : lb,
+        ),
+      };
+    case "ADD_LOREBOOK_ENTRIES":
+      return {
+        ...state,
+        lorebooks: state.lorebooks.map(lb =>
+          lb.id === action.lorebookId
+            ? {
+                ...lb,
+                entries: [
+                  ...lb.entries,
+                  ...action.entries.map(e => ({
+                    id: uuid(),
+                    name: e.name,
+                    keys: e.keys,
+                    secondaryKeys: [] as string[],
+                    content: e.content,
+                    enabled: true,
+                    constant: false,
+                    selective: false,
+                    insertionOrder: 100,
+                    position: "before_system_prompt" as const,
+                    role: "system" as const,
+                    insertionDepth: 0,
+                    caseSensitive: false,
+                    useRegex: false,
+                    scanDepth: 0,
+                  })),
                 ],
               }
             : lb,

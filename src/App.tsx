@@ -25,6 +25,7 @@ import { RegexPanel } from "./components/RegexPanel";
 import { LorebookPanel } from "./components/LorebookPanel";
 import { ToolboxPanel } from "./components/ToolboxPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
+import { StatsPanel } from "./components/StatsPanel";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
 import { loadSettings, saveSettings } from "./ai/settings";
 import type { AiSettings } from "./ai/settings";
@@ -36,6 +37,7 @@ type TabId =
   | "system"
   | "lorebook"
   | "diagnose"
+  | "stats"
   | "preset"
   | "regex"
   | "toolbox"
@@ -49,6 +51,7 @@ const NAV: { id: TabId; label: string; icon: IconName; group: "edit" | "adv" }[]
   { id: "system", label: "角色设定", icon: "doc", group: "edit" },
   { id: "lorebook", label: "世界书", icon: "book", group: "edit" },
   { id: "diagnose", label: "诊断优化", icon: "pulse", group: "edit" },
+  { id: "stats", label: "统计", icon: "chart", group: "edit" },
   { id: "preset", label: "预设消息", icon: "layers", group: "adv" },
   { id: "regex", label: "替换规则", icon: "code", group: "adv" },
   { id: "toolbox", label: "批量工具", icon: "wrench", group: "adv" },
@@ -264,11 +267,18 @@ export default function App() {
       case "identity":
         return <IdentityPanel workspace={workspace} dispatch={dispatch} />;
       case "greeting":
-        return <GreetingPanel workspace={workspace} dispatch={dispatch} />;
+        return <GreetingPanel workspace={workspace} dispatch={dispatch} ai={ai} />;
       case "system":
-        return <SystemPromptPanel workspace={workspace} dispatch={dispatch} />;
+        return <SystemPromptPanel workspace={workspace} dispatch={dispatch} ai={ai} />;
       case "lorebook":
-        return <LorebookPanel workspace={workspace} dispatch={dispatch} onExport={exportLorebook} />;
+        return (
+          <LorebookPanel
+            workspace={workspace}
+            dispatch={dispatch}
+            onExport={exportLorebook}
+            ai={ai}
+          />
+        );
       case "diagnose":
         return (
           <DiagnosticsPanel
@@ -278,6 +288,8 @@ export default function App() {
             onOpenAiSettings={() => setTab("ai")}
           />
         );
+      case "stats":
+        return <StatsPanel workspace={workspace} dispatch={dispatch} />;
       case "ai":
         return <AiSettingsPanel ai={ai} setAi={setAi} />;
       case "preset":

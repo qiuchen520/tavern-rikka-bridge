@@ -344,27 +344,27 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
         </div>
       )}
 
-      <div className="checks">
+      <div className="diag-list">
         {results.map(r => {
           const expanded = openMap[r.key] ?? r.issues.length > 0;
           return (
             <details
               key={r.key}
-              className={`check ${r.issues.length === 0 ? "is-pass" : ""}`}
+              className={`diag ${r.issues.length === 0 ? "is-pass" : ""}`}
               open={expanded}
               onToggle={e =>
                 setOpenMap(m => ({ ...m, [r.key]: (e.currentTarget as HTMLDetailsElement).open }))
               }
             >
               <summary>
-                <span className={`check-dot ${r.passed ? "ok" : "bad"}`} />
-                <span className="check-name">{r.name}</span>
+                <span className={`diag-dot ${r.passed ? "ok" : "bad"}`} />
+                <span className="diag-name">{r.name}</span>
                 {r.fromAi && <span className="tag muted">AI</span>}
-                <span className="check-summary">{r.summary}</span>
-                {r.issues.length > 0 && <span className="check-count">{r.issues.length}</span>}
+                <span className="diag-summary">{r.summary}</span>
+                {r.issues.length > 0 && <span className="diag-count">{r.issues.length}</span>}
               </summary>
 
-              <div className="check-body">
+              <div className="diag-body">
                 {r.issues.length === 0 && <p className="empty-inline">没发现问题。</p>}
                 {r.issues.map(issue => (
                   <div key={issue.id} className={`issue ${issue.severity}`}>
@@ -396,7 +396,7 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
 
       {modal && (
         <AiDiffModal
-          title={targetLabel(modal.issue.ai!.target)}
+          title={`AI 改写 · ${targetLabel(modal.issue.ai!.target)}`}
           original={modal.original}
           rewritten={modal.rewritten}
           loading={modal.loading}

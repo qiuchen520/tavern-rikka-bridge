@@ -1,6 +1,10 @@
 import { useState } from "react";
 import type { PanelProps } from "./types";
 import type { Lorebook, LorebookEntry, LorebookPosition, LorebookRole } from "../types/model";
+import type { AiSettings } from "../ai/settings";
+import { activeProvider } from "../ai/settings";
+import { generateLoreEntries } from "../ai/generate";
+import type { GenEntry } from "../ai/generate";
 import { Check, Field, Help, Icon } from "./ui";
 
 const POSITIONS: { value: LorebookPosition; label: string }[] = [
@@ -19,14 +23,46 @@ const ROLES: { value: LorebookRole; label: string }[] = [
 
 interface Props extends PanelProps {
   onExport: (idx: number) => void;
+  ai: AiSettings;
 }
 
-export function LorebookPanel({ workspace, dispatch, onExport }: Props) {
+export function LorebookPanel({ workspace, dispatch, onExport, ai }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(workspace.lorebooks[0]?.id ?? null);
   const selected =
     workspace.lorebooks.find(l => l.id === selectedId) ?? workspace.lorebooks[0] ?? null;
 
   const entryCount = workspace.lorebooks.reduce((n, l) => n + l.entries.length, 0);
+
+  const provider = activeProvider(ai);
+  const [genCount, setGenCount] = useState(5);
+  const [genTopic, setGenTopic] = useState("");
+  const [genBusy, setGenBusy] = useState(false);
+  const [genErr, setGenErr] = useState<string | null>(null);
+  const [genList, setGenList] = useState<GenEntry[]>([]);
+
+  const runGen = async () => {
+    if (!provider) {
+      setGenErr("还没配置 AI 接口，先去「AI 设置」填一个。");
+      return;
+    }
+    if (!selected) return;
+    setGenBusy(true);
+    setGenErr(null);
+    try {
+      const list = await generateLoreEntries(provider, workspace, genCount, genTopic);
+      setGenList(list);
+    } catch (e) {
+      setGenErr((e as Error).message);
+    } finally {
+      setGenBusy(false);
+    }
+  };
+
+  const applyGen = () => {
+    if (!selected || genList.length === 0) return;
+    dispatch({ type: "ADD_LOREBOOK_ENTRIES", lorebookId: selected.id, entries: genList });
+    setGenList([]);
+  };
 
   return (
     <div className="panel">
@@ -45,11 +81,80 @@ export function LorebookPanel({ workspace, dispatch, onExport }: Props) {
             {workspace.lorebooks.length} 本 · {entryCount} 条设定
           </p>
         </div>
-        <button className="btn sm" onClick={() => dispatch({ type: "ADD_LOREBOOK" })}>
-          <Icon name="plus" size={14} />
-          新增世界书
-        </button>
+        <div className="panel-actions">
+          <button
+            className="btn sm"
+            onClick={() => void runGen()}
+            disabled={genBusy || !selected}
+            title="让 AI 按角色卡的设定批量补条目"
+          >
+            <Icon name="pulse" size={14} />
+            {genBusy ? "生成中…" : "AI 生成条目"}
+          </button>
+          <button className="btn sm" onClick={() => dispatch({ type: "ADD_LOREBOOK" })}>
+            <Icon name="plus" size={14} />
+            新增世界书
+          </button>
+        </div>
       </div>
+
+      {(genList.length > 0 || genErr) && (
+        <div className="card">
+          <div className="card-head">
+            <span className="card-title">AI 生成的条目</span>
+            <span className="tag muted">{genList.length} 条</span>
+            <span className="spacer" />
+            <button className="btn sm" onClick={() => setGenList([])}>
+              丢弃
+            </button>
+            <button className="btn sm primary" onClick={applyGen} disabled={genList.length === 0}>
+              全部加入《{selected?.name || "未命名"}》
+            </button>
+          </div>
+
+          {genErr && <p className="note red">{genErr}</p>}
+
+          {genList.map((e, i) => (
+            <div key={i} className="subcard">
+              <div className="subcard-head">
+                <span className="tag muted">#{i + 1}</span>
+                <strong>{e.name}</strong>
+                <span className="spacer" />
+                <span className="entry-keys">{e.keys.join(" / ") || "无关键词"}</span>
+              </div>
+              <p className="note">{e.content}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {selected && workspace.lorebooks.length > 0 && (
+        <div className="card">
+          <div className="card-head">
+            <span className="card-title">AI 批量生成</span>
+            <span className="tag muted">会追加到《{selected.name || "未命名"}》</span>
+          </div>
+          <div className="gen-row">
+            <label className="inline-field">
+              <span className="field-label">数量</span>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={genCount}
+                onChange={e => setGenCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                style={{ width: 80 }}
+              />
+            </label>
+            <input
+              className="grow"
+              value={genTopic}
+              onChange={e => setGenTopic(e.target.value)}
+              placeholder="想补哪方面？（可选）例如：地点 / 组织 / 人物关系 / 规则"
+            />
+          </div>
+        </div>
+      )}
 
       {workspace.lorebooks.length === 0 && (
         <p className="empty-inline">

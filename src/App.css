@@ -1280,13 +1280,13 @@ input[type="number"] {
 
 /* ---------- 检查项 ---------- */
 
-.checks {
+.diag-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.check {
+.diag {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -1294,7 +1294,7 @@ input[type="number"] {
   overflow: hidden;
 }
 
-.check > summary {
+.diag > summary {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1304,19 +1304,19 @@ input[type="number"] {
   font-size: 13px;
 }
 
-.check > summary::-webkit-details-marker {
+.diag > summary::-webkit-details-marker {
   display: none;
 }
 
-.check > summary:hover {
+.diag > summary:hover {
   background: var(--surface-2);
 }
 
-.check[open] > summary {
+.diag[open] > summary {
   border-bottom: 1px solid var(--border);
 }
 
-.check-dot {
+.diag-dot {
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
@@ -1324,20 +1324,20 @@ input[type="number"] {
   background: var(--border-strong);
 }
 
-.check-dot.ok {
+.diag-dot.ok {
   background: var(--green);
 }
 
-.check-dot.bad {
+.diag-dot.bad {
   background: var(--amber);
 }
 
-.check-name {
+.diag-name {
   font-weight: 620;
   flex: 0 0 auto;
 }
 
-.check-summary {
+.diag-summary {
   flex: 1;
   min-width: 0;
   font-size: 12px;
@@ -1347,7 +1347,7 @@ input[type="number"] {
   white-space: nowrap;
 }
 
-.check-count {
+.diag-count {
   flex: 0 0 auto;
   min-width: 20px;
   padding: 0 6px;
@@ -1359,7 +1359,7 @@ input[type="number"] {
   text-align: center;
 }
 
-.check-body {
+.diag-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1553,4 +1553,123 @@ input[type="number"] {
   .issue {
     flex-wrap: wrap;
   }
+}
+
+/* ============================================================
+   AI 生成 / 统计
+   ============================================================ */
+
+.gen-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.tpl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.stat-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stat-sub {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.dist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.dist-label {
+  flex: 0 0 auto;
+  min-width: 96px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.dist-bar {
+  flex: 1;
+  min-width: 40px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.dist-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+
+.dist-fill.green {
+  background: var(--green);
+}
+
+.dist-fill.amber {
+  background: var(--amber);
+}
+
+.dist-fill.accent {
+  background: var(--accent);
+}
+
+.dist-num {
+  flex: 0 0 auto;
+  min-width: 56px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.stat-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
 }

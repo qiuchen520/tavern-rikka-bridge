@@ -1,6 +1,11 @@
+import { useState } from "react";
 import type { PanelProps } from "./types";
 import type { SystemPromptBlock } from "../types/model";
+import type { AiSettings } from "../ai/settings";
+import { activeProvider } from "../ai/settings";
+import { expandBlock } from "../ai/generate";
 import { Help, Icon } from "./ui";
+import { AiDiffModal } from "./AiDiffModal";
 
 const KEY_OPTIONS: { value: string; label: string }[] = [
   { value: "system_prompt", label: "系统提示词" },
@@ -14,7 +19,37 @@ const KEY_OPTIONS: { value: string; label: string }[] = [
   { value: "custom", label: "自定义" },
 ];
 
-export function SystemPromptPanel({ workspace, dispatch }: PanelProps) {
+interface Props extends PanelProps {
+  ai: AiSettings;
+}
+
+export function SystemPromptPanel({ workspace, dispatch, ai }: Props) {
+  const [err, setErr] = useState<string | null>(null);
+  const [modal, setModal] = useState<{
+    blockId: string;
+    original: string;
+    rewritten: string;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+
+  const provider = activeProvider(ai);
+
+  const askExpand = async (block: SystemPromptBlock) => {
+    if (!provider) {
+      setErr("还没配置 AI 接口，先去「AI 设置」填一个。");
+      return;
+    }
+    setErr(null);
+    setModal({ blockId: block.id, original: block.content, rewritten: "", loading: true, error: null });
+    try {
+      const text = await expandBlock(provider, workspace, block.key, block.label, block.content);
+      setModal(m => (m ? { ...m, rewritten: text, loading: false } : m));
+    } catch (e) {
+      setModal(m => (m ? { ...m, loading: false, error: (e as Error).message } : m));
+    }
+  };
+
   return (
     <div className="panel">
       <div className="panel-head">
@@ -26,6 +61,8 @@ export function SystemPromptPanel({ workspace, dispatch }: PanelProps) {
               创作者备注、历史后指令……）在导出时会自动合并进系统提示词，不会丢失。
               <br />
               关掉某一行的「启用」，导出时就会把这一块排除掉。
+              <br />
+              每块右边的「AI 扩写」会让模型按整张卡的上下文补写这一块。
             </Help>
           </div>
           <p className="panel-desc">角色是什么样、怎么说话，都写在这里。</p>
@@ -35,6 +72,16 @@ export function SystemPromptPanel({ workspace, dispatch }: PanelProps) {
           新增一块
         </button>
       </div>
+
+      {err && (
+        <div className="note red banner-row">
+          <span>{err}</span>
+          <span className="spacer" />
+          <button className="icon-btn" onClick={() => setErr(null)} title="关闭">
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      )}
 
       {workspace.systemPromptBlocks.length === 0 && (
         <p className="empty-inline">还没有内容。点右上角「新增一块」开始写，或者导入一张角色卡自动填充。</p>
@@ -49,8 +96,29 @@ export function SystemPromptPanel({ workspace, dispatch }: PanelProps) {
           onChange={patch => dispatch({ type: "UPDATE_SYSTEM_BLOCK", id: b.id, patch })}
           onRemove={() => dispatch({ type: "REMOVE_SYSTEM_BLOCK", id: b.id })}
           onMove={dir => dispatch({ type: "MOVE_SYSTEM_BLOCK", id: b.id, direction: dir })}
+          onExpand={() => void askExpand(b)}
         />
       ))}
+
+      {modal && (
+        <AiDiffModal
+          title={`AI 扩写 · ${KEY_OPTIONS.find(o => o.value === (workspace.systemPromptBlocks.find(b => b.id === modal.blockId)?.key ?? ""))?.label ?? "设定块"}`}
+          original={modal.original}
+          rewritten={modal.rewritten}
+          loading={modal.loading}
+          error={modal.error}
+          applyLabel="替换这块内容"
+          onApply={() => {
+            dispatch({ type: "UPDATE_SYSTEM_BLOCK", id: modal.blockId, patch: { content: modal.rewritten } });
+            setModal(null);
+          }}
+          onRegenerate={() => {
+            const b = workspace.systemPromptBlocks.find(x => x.id === modal.blockId);
+            if (b) void askExpand(b);
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
     </div>
   );
 }
@@ -62,6 +130,7 @@ function BlockEditor({
   onChange,
   onRemove,
   onMove,
+  onExpand,
 }: {
   block: SystemPromptBlock;
   isFirst: boolean;
@@ -69,6 +138,7 @@ function BlockEditor({
   onChange: (patch: Partial<SystemPromptBlock>) => void;
   onRemove: () => void;
   onMove: (dir: -1 | 1) => void;
+  onExpand: () => void;
 }) {
   return (
     <div className={`card ${block.enabled ? "" : "is-off"}`}>
@@ -99,6 +169,9 @@ function BlockEditor({
           />
           <span>启用</span>
         </label>
+        <button className="btn sm" onClick={onExpand} title="让 AI 按整张卡的上下文补写这一块">
+          AI 扩写
+        </button>
         <button className="icon-btn" disabled={isFirst} onClick={() => onMove(-1)} title="上移">
           <Icon name="up" size={15} />
         </button>

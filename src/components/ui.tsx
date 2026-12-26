@@ -19,7 +19,8 @@ export type IconName =
   | "down"
   | "x"
   | "pulse"
-  | "plug";
+  | "plug"
+  | "chart";
 
 const ICONS: Record<IconName, ReactNode> = {
   user: (
@@ -98,6 +99,14 @@ const ICONS: Record<IconName, ReactNode> = {
   down: <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />,
   x: <path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8" />,
   pulse: <path d="M3 12h4l2.5-7 4 14L16 12h5" />,
+  chart: (
+    <>
+      <path d="M4 20h16" />
+      <path d="M7.5 20v-6" />
+      <path d="M12 20V8" />
+      <path d="M16.5 20v-9" />
+    </>
+  ),
   plug: (
     <>
       <path d="M9 3v5" />

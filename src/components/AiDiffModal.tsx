@@ -6,7 +6,10 @@ export function AiDiffModal({
   rewritten,
   loading,
   error,
+  applyLabel = "应用",
   onApply,
+  onApplyAs,
+  applyAsLabel,
   onRegenerate,
   onClose,
 }: {
@@ -15,7 +18,10 @@ export function AiDiffModal({
   rewritten: string;
   loading: boolean;
   error: string | null;
+  applyLabel?: string;
   onApply: () => void;
+  onApplyAs?: () => void;
+  applyAsLabel?: string;
   onRegenerate: () => void;
   onClose: () => void;
 }) {
@@ -23,7 +29,7 @@ export function AiDiffModal({
     <div className="modal-veil" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
-          <strong>AI 改写 · {title}</strong>
+          <strong>{title}</strong>
           <button className="icon-btn" onClick={onClose} title="关闭">
             <Icon name="x" size={16} />
           </button>
@@ -32,12 +38,12 @@ export function AiDiffModal({
         <div className="modal-body">
           <div className="diff-col">
             <span className="diff-label">原文</span>
-            <pre className="diff-text">{original}</pre>
+            <pre className="diff-text">{original || "（空）"}</pre>
           </div>
           <div className="diff-col">
-            <span className="diff-label">AI 改写</span>
+            <span className="diff-label">AI 结果</span>
             {loading ? (
-              <div className="diff-loading">正在改写……</div>
+              <div className="diff-loading">正在生成……</div>
             ) : (
               <pre className="diff-text">{rewritten || "（没有结果）"}</pre>
             )}
@@ -53,8 +59,13 @@ export function AiDiffModal({
           <button className="btn" onClick={onRegenerate} disabled={loading}>
             重新生成
           </button>
+          {onApplyAs && (
+            <button className="btn" onClick={onApplyAs} disabled={loading || !rewritten}>
+              {applyAsLabel ?? "另存一份"}
+            </button>
+          )}
           <button className="btn primary" onClick={onApply} disabled={loading || !rewritten}>
-            应用
+            {applyLabel}
           </button>
         </div>
       </div>
