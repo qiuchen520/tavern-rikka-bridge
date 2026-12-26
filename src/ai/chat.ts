@@ -1,6 +1,6 @@
 import type { AiProvider, ChatImage, ChatMessage } from "./types";
 import { chat, extractJson } from "./client";
-import type { WorkspaceState } from "../types/model";
+import type { LorebookEntry, WorkspaceState } from "../types/model";
 import { buildCardContext } from "./generate";
 
 export interface ChatEdit {
@@ -60,8 +60,34 @@ target 只能用这几种：
 - block:scenario —— 场景设定
 - block:mes_example —— 对话示例
 - block:system_prompt —— 系统提示词
-- entry:条目名字 —— 某个世界书条目的内容（名字要跟下面世界书里写的一致）
+- entry:条目名字 —— 某个世界书条目的**正文内容**
+- keys:条目名字 —— 某个世界书条目的**关键词列表**（content 用逗号分隔，如 "图书馆, 旧书"）
+- constant:条目名字 —— 把条目设成常驻 / 取消常驻（content 写 true 或 false）
+- enabled:条目名字 —— 启用 / 停用条目（content 写 true 或 false）
+- addentry:世界书名 —— 新增一条世界书条目（content 是 JSON：{"name":"…","keys":["…"],"content":"…"}）
 - add:alternate —— 新增一条备选开场白
+
+更多（真要用的时候才用，别乱来）：
+- meta:name / meta:creator / meta:version / meta:tags —— 角色名 / 创作者 / 版本 / 标签
+- addblock:字段名 / delblock:字段名 —— 新增或删除一个设定块（字段名同 block:xxx）
+- addkeys:条目名 / rmkeys:条目名 —— 给条目加关键词 / 删关键词（content 逗号分隔）
+- secondary:条目名 —— 换次要关键词
+- position:条目名 —— 注入位置（before_system_prompt / after_system_prompt / top_of_chat / bottom_of_chat / at_depth）
+- depth:条目名 / order:条目名 / scandepth:条目名 —— 数字
+- selective: / useregex: / casesensitive: 条目名 —— true / false
+- renameentry:旧名字 —— content = 新名字
+- delentry:条目名 —— 删条目
+- addbook:书名 / delbook:书名 —— 增删世界书
+- addregex —— content 是 JSON：{"name":"…","find":"…","replace":"…","displayOnly":true}
+- delregex:规则名
+- addpreset —— content 是 JSON：{"role":"assistant","content":"…"}
+- delpreset:序号（从 1 开始）
+- delalt:序号或内容片段 —— 删掉某条备选开场白
+- promotealt:序号 —— 把某条备选提成主开场白
+- replace —— 全局查找替换（content 是 JSON：{"find":"…","replace":"…"}）
+
+**你可以改关键词**：想删掉某个关键词、加新关键词、把太通用的词换掉，就用 keys: 这个 target。
+**你可以改常驻**：把没必要常驻的条目改成关键词触发，用 constant: 打 false。
 
 【怎么给改动：优先打补丁，别整段重抄】
 能用补丁就用补丁——只写「原文里要换掉的那一小句」+「换成什么」：
@@ -101,6 +127,37 @@ function labelFor(target: string, ws: WorkspaceState): string {
     return `设定块 · ${b?.label || key}`;
   }
   if (target.startsWith("entry:")) return `世界书条目 · ${target.slice(6)}`;
+  if (target.startsWith("keys:")) return `关键词 · ${target.slice(5)}`;
+  if (target.startsWith("constant:")) return `常驻 · ${target.slice(9)}`;
+  if (target.startsWith("enabled:")) return `启用 · ${target.slice(8)}`;
+  if (target.startsWith("addentry:")) return `新增条目 → ${target.slice(9)}`;
+  if (target.startsWith("addkeys:")) return `加关键词 · ${target.slice(8)}`;
+  if (target.startsWith("rmkeys:")) return `删关键词 · ${target.slice(7)}`;
+  if (target.startsWith("secondary:")) return `次关键词 · ${target.slice(10)}`;
+  if (target.startsWith("position:")) return `注入位置 · ${target.slice(9)}`;
+  if (target.startsWith("depth:")) return `注入深度 · ${target.slice(6)}`;
+  if (target.startsWith("order:")) return `优先级 · ${target.slice(6)}`;
+  if (target.startsWith("scandepth:")) return `扫描深度 · ${target.slice(10)}`;
+  if (target.startsWith("selective:")) return `次关键词约束 · ${target.slice(10)}`;
+  if (target.startsWith("useregex:")) return `关键词正则 · ${target.slice(9)}`;
+  if (target.startsWith("casesensitive:")) return `区分大小写 · ${target.slice(14)}`;
+  if (target.startsWith("renameentry:")) return `改条目名 · ${target.slice(12)}`;
+  if (target.startsWith("delentry:")) return `删除条目 · ${target.slice(9)}`;
+  if (target.startsWith("addbook:")) return `新增世界书 · ${target.slice(8)}`;
+  if (target.startsWith("delbook:")) return `删除世界书 · ${target.slice(8)}`;
+  if (target.startsWith("delblock:")) return `删除设定块 · ${target.slice(9)}`;
+  if (target.startsWith("addblock:")) return `新增设定块 · ${target.slice(9)}`;
+  if (target.startsWith("delalt:")) return `删除备选开场白 · ${target.slice(7)}`;
+  if (target.startsWith("promotealt:")) return `备选提为主开场 · #${target.slice(11)}`;
+  if (target.startsWith("delregex:")) return `删除规则 · ${target.slice(9)}`;
+  if (target.startsWith("delpreset:")) return `删除预设消息 · #${target.slice(10)}`;
+  if (target === "addregex") return "新增替换规则";
+  if (target === "addpreset") return "新增预设消息";
+  if (target === "replace") return "全局替换";
+  if (target === "meta:name") return "角色名";
+  if (target === "meta:creator") return "创作者";
+  if (target === "meta:version") return "角色版本";
+  if (target === "meta:tags") return "标签";
   return target;
 }
 
@@ -172,6 +229,32 @@ function fitPatch(current: string, find: string, replace: string): string | null
   return current.slice(0, idx) + replace + current.slice(idx + find.length);
 }
 
+
+/** 改某个条目的某个字段，找不到就返回 null */
+function mapEntry(
+  ws: WorkspaceState,
+  name: string,
+  fn: (e: LorebookEntry) => LorebookEntry,
+): WorkspaceState | null {
+  const n = name.trim();
+  let found = false;
+  const lorebooks = ws.lorebooks.map(lb => ({
+    ...lb,
+    entries: lb.entries.map(e => {
+      if (!found && (e.name || "").trim() === n) {
+        found = true;
+        return fn(e);
+      }
+      return e;
+    }),
+  }));
+  return found ? { ...ws, lorebooks } : null;
+}
+
+function truthy(text: string): boolean {
+  return /^(true|1|是|yes|on)$/i.test(text.trim());
+}
+
 export function applyChatEdit(ws: WorkspaceState, edit: ChatEdit): WorkspaceState | null {
   const t = edit.target;
 
@@ -218,6 +301,99 @@ export function applyChatEdit(ws: WorkspaceState, edit: ChatEdit): WorkspaceStat
     };
   }
 
+  if (t.startsWith("keys:")) {
+    const name = t.slice(5).trim();
+    const keys = parseKeys(edit.content);
+    let found = false;
+    const lorebooks = ws.lorebooks.map(lb => ({
+      ...lb,
+      entries: lb.entries.map(e => {
+        if (!found && (e.name || "").trim() === name) {
+          found = true;
+          return { ...e, keys };
+        }
+        return e;
+      }),
+    }));
+    return found ? { ...ws, lorebooks } : null;
+  }
+
+  if (t.startsWith("constant:")) {
+    const name = t.slice(9).trim();
+    const val = /^(true|1|是|yes)$/i.test(edit.content.trim());
+    let found = false;
+    const lorebooks = ws.lorebooks.map(lb => ({
+      ...lb,
+      entries: lb.entries.map(e => {
+        if (!found && (e.name || "").trim() === name) {
+          found = true;
+          return { ...e, constant: val, selective: val ? false : e.selective };
+        }
+        return e;
+      }),
+    }));
+    return found ? { ...ws, lorebooks } : null;
+  }
+
+  if (t.startsWith("enabled:")) {
+    const name = t.slice(8).trim();
+    const val = /^(true|1|是|yes)$/i.test(edit.content.trim());
+    let found = false;
+    const lorebooks = ws.lorebooks.map(lb => ({
+      ...lb,
+      entries: lb.entries.map(e => {
+        if (!found && (e.name || "").trim() === name) {
+          found = true;
+          return { ...e, enabled: val };
+        }
+        return e;
+      }),
+    }));
+    return found ? { ...ws, lorebooks } : null;
+  }
+
+  if (t.startsWith("addentry:")) {
+    const bookName = t.slice(9).trim();
+    let parsed: { name?: string; keys?: string[] | string; content?: string; constant?: boolean } | null = null;
+    try {
+      parsed = JSON.parse(edit.content) as { name?: string; keys?: string[] | string; content?: string; constant?: boolean };
+    } catch {
+      return null;
+    }
+    if (!parsed || !parsed.name) return null;
+    const lb = ws.lorebooks.find(l => l.name === bookName) ?? ws.lorebooks[0];
+    const entry: LorebookEntry = {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: parsed.name,
+      keys: Array.isArray(parsed.keys) ? parsed.keys.map(String) : parseKeys(String(parsed.keys ?? "")),
+      secondaryKeys: [],
+      content: String(parsed.content ?? ""),
+      enabled: true,
+      constant: !!parsed.constant,
+      selective: false,
+      insertionOrder: 100,
+      position: "before_system_prompt",
+      role: "system",
+      insertionDepth: 0,
+      caseSensitive: false,
+      useRegex: false,
+      scanDepth: 0,
+    };
+    if (lb) {
+      return {
+        ...ws,
+        lorebooks: ws.lorebooks.map(l => (l.id === lb.id ? { ...l, entries: [...l.entries, entry] } : l)),
+      };
+    }
+    return {
+      ...ws,
+      lorebooks: [
+        ...ws.lorebooks,
+        { id: `${Date.now().toString(36)}`, name: bookName || "新世界书", description: "", enabled: true, entries: [entry] },
+      ],
+    };
+  }
+
   if (t.startsWith("entry:")) {
     const name = t.slice(6).trim();
     let found = false;
@@ -232,6 +408,239 @@ export function applyChatEdit(ws: WorkspaceState, edit: ChatEdit): WorkspaceStat
       }),
     }));
     return found ? { ...ws, lorebooks } : null;
+  }
+
+  // ---------- 角色元信息 ----------
+  if (t === "meta:name") return { ...ws, characterName: edit.content.trim() };
+  if (t === "meta:creator") return { ...ws, characterCreator: edit.content.trim() };
+  if (t === "meta:version") return { ...ws, characterVersion: edit.content.trim() };
+  if (t === "meta:tags") {
+    return {
+      ...ws,
+      characterTags: edit.content.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean),
+    };
+  }
+
+  // ---------- 设定块：新增 / 删除 ----------
+  if (t.startsWith("addblock:")) {
+    const key = t.slice(9).trim();
+    return {
+      ...ws,
+      systemPromptBlocks: [
+        ...ws.systemPromptBlocks,
+        {
+          id: `${key}-${Date.now().toString(36)}`,
+          key,
+          label: labelFor(`block:${key}`, ws),
+          content: edit.content,
+          enabled: true,
+        },
+      ],
+    };
+  }
+  if (t.startsWith("delblock:")) {
+    const key = t.slice(9).trim();
+    const next = ws.systemPromptBlocks.filter(b => b.key !== key);
+    if (next.length === ws.systemPromptBlocks.length) return null;
+    return { ...ws, systemPromptBlocks: next };
+  }
+
+  // ---------- 备选开场白：删 / 提为主开场 ----------
+  if (t.startsWith("delalt:")) {
+    const arg = t.slice(7).trim();
+    const idx = Number(arg);
+    const list = ws.characterAlternateGreetings.slice();
+    if (Number.isFinite(idx) && idx >= 1 && idx <= list.length) {
+      list.splice(idx - 1, 1);
+      return { ...ws, characterAlternateGreetings: list };
+    }
+    const at = list.findIndex(g => g.includes(arg));
+    if (at < 0) return null;
+    list.splice(at, 1);
+    return { ...ws, characterAlternateGreetings: list };
+  }
+  if (t.startsWith("promotealt:")) {
+    const idx = Number(t.slice(11).trim());
+    if (!Number.isFinite(idx) || idx < 1 || idx > ws.characterAlternateGreetings.length) return null;
+    const list = ws.characterAlternateGreetings.slice();
+    const picked = list.splice(idx - 1, 1)[0];
+    const old = ws.characterFirstMes;
+    return {
+      ...ws,
+      characterFirstMes: picked,
+      characterAlternateGreetings: old.trim() ? [old, ...list] : list,
+    };
+  }
+
+  // ---------- 世界书条目：字段级 ----------
+  if (t.startsWith("addkeys:")) {
+    const keys = parseKeys(edit.content);
+    return mapEntry(ws, t.slice(8), e => ({
+      ...e,
+      keys: Array.from(new Set([...e.keys, ...keys])),
+    }));
+  }
+  if (t.startsWith("rmkeys:")) {
+    const drop = new Set(parseKeys(edit.content));
+    return mapEntry(ws, t.slice(7), e => ({
+      ...e,
+      keys: e.keys.filter(k => !drop.has(k.trim())),
+    }));
+  }
+  if (t.startsWith("secondary:")) {
+    const keys = parseKeys(edit.content);
+    return mapEntry(ws, t.slice(10), e => ({ ...e, secondaryKeys: keys }));
+  }
+  if (t.startsWith("position:")) {
+    const pos = edit.content.trim();
+    const ok = ["before_system_prompt", "after_system_prompt", "top_of_chat", "bottom_of_chat", "at_depth"];
+    if (!ok.includes(pos)) return null;
+    return mapEntry(ws, t.slice(9), e => ({ ...e, position: pos as LorebookEntry["position"] }));
+  }
+  if (t.startsWith("depth:")) {
+    const v = Number(edit.content.trim());
+    if (!Number.isFinite(v)) return null;
+    return mapEntry(ws, t.slice(6), e => ({ ...e, insertionDepth: v }));
+  }
+  if (t.startsWith("order:")) {
+    const v = Number(edit.content.trim());
+    if (!Number.isFinite(v)) return null;
+    return mapEntry(ws, t.slice(6), e => ({ ...e, insertionOrder: v }));
+  }
+  if (t.startsWith("scandepth:")) {
+    const v = Number(edit.content.trim());
+    if (!Number.isFinite(v)) return null;
+    return mapEntry(ws, t.slice(10), e => ({ ...e, scanDepth: v }));
+  }
+  if (t.startsWith("selective:")) {
+    return mapEntry(ws, t.slice(10), e => ({ ...e, selective: truthy(edit.content) }));
+  }
+  if (t.startsWith("useregex:")) {
+    return mapEntry(ws, t.slice(9), e => ({ ...e, useRegex: truthy(edit.content) }));
+  }
+  if (t.startsWith("casesensitive:")) {
+    return mapEntry(ws, t.slice(14), e => ({ ...e, caseSensitive: truthy(edit.content) }));
+  }
+  if (t.startsWith("renameentry:")) {
+    return mapEntry(ws, t.slice(12), e => ({ ...e, name: edit.content.trim() }));
+  }
+  if (t.startsWith("delentry:")) {
+    const name = t.slice(9).trim();
+    let found = false;
+    const lorebooks = ws.lorebooks.map(lb => ({
+      ...lb,
+      entries: lb.entries.filter(e => {
+        if (!found && (e.name || "").trim() === name) {
+          found = true;
+          return false;
+        }
+        return true;
+      }),
+    }));
+    return found ? { ...ws, lorebooks } : null;
+  }
+
+  // ---------- 世界书：增 / 删 ----------
+  if (t.startsWith("addbook:")) {
+    const name = t.slice(8).trim() || "新世界书";
+    return {
+      ...ws,
+      lorebooks: [
+        ...ws.lorebooks,
+        { id: `${Date.now().toString(36)}`, name, description: edit.content.trim(), enabled: true, entries: [] },
+      ],
+    };
+  }
+  if (t.startsWith("delbook:")) {
+    const name = t.slice(8).trim();
+    const next = ws.lorebooks.filter(l => l.name !== name);
+    if (next.length === ws.lorebooks.length) return null;
+    return { ...ws, lorebooks: next };
+  }
+
+  // ---------- 正则：增 / 删 ----------
+  if (t === "addregex") {
+    try {
+      const r = JSON.parse(edit.content) as { name?: string; find?: string; replace?: string; displayOnly?: boolean };
+      return {
+        ...ws,
+        regexEntries: [
+          ...ws.regexEntries,
+          {
+            id: `${Date.now().toString(36)}`,
+            name: String(r.name ?? "新规则"),
+            findRegex: String(r.find ?? ""),
+            replaceString: String(r.replace ?? ""),
+            scope: { user: true, assistant: true, display: !!r.displayOnly },
+            disabled: false,
+            trimStrings: [],
+          },
+        ],
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (t.startsWith("delregex:")) {
+    const name = t.slice(9).trim();
+    const next = ws.regexEntries.filter(r => r.name !== name);
+    if (next.length === ws.regexEntries.length) return null;
+    return { ...ws, regexEntries: next };
+  }
+
+  // ---------- 预设消息：增 / 删 ----------
+  if (t === "addpreset") {
+    try {
+      const m = JSON.parse(edit.content) as { role?: string; content?: string };
+      const role = m.role === "user" || m.role === "system" ? m.role : "assistant";
+      return {
+        ...ws,
+        presetMessages: [
+          ...ws.presetMessages,
+          { id: `${Date.now().toString(36)}`, role, content: String(m.content ?? "") },
+        ],
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (t.startsWith("delpreset:")) {
+    const idx = Number(t.slice(10).trim());
+    if (!Number.isFinite(idx) || idx < 1 || idx > ws.presetMessages.length) return null;
+    const next = ws.presetMessages.slice();
+    next.splice(idx - 1, 1);
+    return { ...ws, presetMessages: next };
+  }
+
+  // ---------- 全局替换 ----------
+  if (t === "replace") {
+    let r: { find?: string; replace?: string };
+    try {
+      r = JSON.parse(edit.content) as { find?: string; replace?: string };
+    } catch {
+      return null;
+    }
+    const find = String(r.find ?? "");
+    if (!find) return null;
+    const rep = String(r.replace ?? "");
+    let hit = 0;
+    const sub = (text: string) => {
+      if (!text.includes(find)) return text;
+      hit += 1;
+      return text.split(find).join(rep);
+    };
+    const next: WorkspaceState = {
+      ...ws,
+      characterFirstMes: sub(ws.characterFirstMes),
+      characterAlternateGreetings: ws.characterAlternateGreetings.map(sub),
+      systemPromptBlocks: ws.systemPromptBlocks.map(b => ({ ...b, content: sub(b.content) })),
+      presetMessages: ws.presetMessages.map(m => ({ ...m, content: sub(m.content) })),
+      lorebooks: ws.lorebooks.map(lb => ({
+        ...lb,
+        entries: lb.entries.map(e => ({ ...e, content: sub(e.content) })),
+      })),
+    };
+    return hit > 0 ? next : null;
   }
 
   return null;
@@ -252,5 +661,43 @@ export function currentTextFor(ws: WorkspaceState, edit: ChatEdit): string {
       if (hit) return hit.content;
     }
   }
+  if (t.startsWith("keys:")) {
+    const hit = findEntryByName(ws, t.slice(5));
+    return hit ? hit.keys.join(", ") : "";
+  }
+  if (t.startsWith("constant:")) {
+    const hit = findEntryByName(ws, t.slice(9));
+    return hit ? (hit.constant ? "true" : "false") : "";
+  }
+  if (t.startsWith("enabled:")) {
+    const hit = findEntryByName(ws, t.slice(8));
+    return hit ? (hit.enabled ? "true" : "false") : "";
+  }
+  if (t.startsWith("secondary:")) {
+    const hit = findEntryByName(ws, t.slice(10));
+    return hit ? hit.secondaryKeys.join(", ") : "";
+  }
+  if (t.startsWith("renameentry:")) return t.slice(12);
+  if (t === "meta:name") return ws.characterName;
+  if (t === "meta:creator") return ws.characterCreator;
+  if (t === "meta:version") return ws.characterVersion;
+  if (t === "meta:tags") return ws.characterTags.join(", ");
   return "";
+}
+
+function findEntryByName(ws: WorkspaceState, name: string): LorebookEntry | null {
+  const n = name.trim();
+  for (const lb of ws.lorebooks) {
+    const hit = lb.entries.find(e => (e.name || "").trim() === n);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function parseKeys(text: string): string[] {
+  return text
+    .replace(/^\s*\[|\]\s*$/g, "")
+    .split(/[,，、;；\n]/)
+    .map(k => k.trim().replace(/^["']|["']$/g, ""))
+    .filter(Boolean);
 }

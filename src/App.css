@@ -2640,3 +2640,41 @@ input[type="number"] {
   color: var(--amber);
   font-style: italic;
 }
+
+/* ---------- 本页专用的待应用小球 ---------- */
+
+.orb-queue {
+  right: 82px;
+  bottom: 22px;
+  border-color: var(--accent);
+}
+
+.orb-queue-num {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.queue-panel {
+  right: 22px;
+  bottom: 78px;
+}
+
+.queue-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.queue-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.queue-item .chat-edit-body {
+  max-height: 160px;
+}

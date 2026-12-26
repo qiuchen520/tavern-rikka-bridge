@@ -50,6 +50,8 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
   const [undo, setUndo] = useState<WorkspaceState[]>([]);
   const [images, setImages] = useState<ChatImage[]>([]);
   const [liveThink, setLiveThink] = useState("");
+  const [pending, setPending] = useState<{ key: string; edit: ChatEdit }[]>([]);
+  const [queueOpen, setQueueOpen] = useState(false);
   const stopRef = useRef(false);
   const imgRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -179,30 +181,11 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
 
         if (!res.edits || res.edits.length === 0) break;
 
-        // 自动应用这一条的改动
+        // 不改，先攒进「待应用」队列
         const aiIndex = list.length - 1;
-        setUndo(u => [...u, ws].slice(-10));
-        let appliedHere = 0;
-
-        res.edits.forEach((e, j) => {
-          const before = e.find ?? currentTextFor(ws, e);
-          const next = applyChatEdit(ws, e);
-          if (!next) return;
-          ws = next;
-          appliedHere += 1;
-          setApplied(a => ({
-            ...a,
-            [`${aiIndex}-${j}`]: { label: e.label, before, after: e.content },
-          }));
-        });
-
-        if (appliedHere === 0) {
-          setError("这条改动没应用上（原文里找不到要替换的那段），停在这一步了。");
-          break;
-        }
-
-        changed += appliedHere;
-        dispatch({ type: "REPLACE", workspace: ws });
+        const queued = res.edits.map((e, j) => ({ key: `${aiIndex}-${j}`, edit: e }));
+        setPending(pl => [...pl, ...queued]);
+        changed += queued.length;
         if (stopRef.current) break;
       }
 
@@ -224,7 +207,12 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
         setTurns(list);
       }
 
-      toast(`连续执行结束：一共改了 ${changed} 处`, "ok");
+      toast(
+        changed > 0
+          ? `生成完毕：${changed} 处改动待应用，点右下角小球看`
+          : "这次没生成改动",
+        changed > 0 ? "ok" : "info",
+      );
     } catch (e) {
       setError("连续执行出错：" + (e as Error).message);
     } finally {
@@ -291,6 +279,50 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     setApplied({});
     setViewing({});
     setError(null);
+  };
+
+  const applyPending = (item: { key: string; edit: ChatEdit }) => {
+    const before = item.edit.find ?? currentTextFor(workspace, item.edit);
+    const next = applyChatEdit(workspace, item.edit);
+    if (!next) {
+      setError(
+        item.edit.find
+          ? `这条路改不了：原文里找不到「${item.edit.find.slice(0, 20)}…」`
+          : `这条路改不了：没找到 ${item.edit.label}`,
+      );
+      return;
+    }
+    setUndo(u => [...u, workspace].slice(-10));
+    dispatch({ type: "REPLACE", workspace: next });
+    setApplied(a => ({
+      ...a,
+      [item.key]: { label: item.edit.label, before, after: item.edit.content },
+    }));
+    setPending(pl => pl.filter(x => x.key !== item.key));
+    toast(`已应用：${item.edit.label}`, "ok");
+  };
+
+  const applyAllPending = () => {
+    let cur = workspace;
+    let ok = 0;
+    const infos: Record<string, AppliedInfo> = {};
+    for (const item of pending) {
+      const before = item.edit.find ?? currentTextFor(cur, item.edit);
+      const next = applyChatEdit(cur, item.edit);
+      if (!next) continue;
+      cur = next;
+      ok += 1;
+      infos[item.key] = { label: item.edit.label, before, after: item.edit.content };
+    }
+    if (ok === 0) {
+      setError("这些改动都应用不上（原文可能已经变过了）");
+      return;
+    }
+    setUndo(u => [...u, workspace].slice(-10));
+    dispatch({ type: "REPLACE", workspace: cur });
+    setApplied(a => ({ ...a, ...infos }));
+    setPending([]);
+    toast(`已应用 ${ok} 处改动`, "ok");
   };
 
   return (
@@ -505,6 +537,59 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
             </div>
           ))}
       </div>
+
+      {pending.length > 0 && queueOpen && (
+        <div className="orb-panel queue-panel">
+          <div className="orb-head">
+            <span className="orb-dot done" />
+            <strong>待应用的改动 · {pending.length}</strong>
+            <span className="spacer" />
+            <button className="btn sm primary" onClick={applyAllPending}>
+              全部应用
+            </button>
+            <button className="icon-btn" onClick={() => setQueueOpen(false)} title="收起">
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+          <div className="orb-body">
+            {pending.map(item => (
+              <div key={item.key} className="queue-item">
+                <div className="queue-item-head">
+                  <span className="tag">{item.edit.label}</span>
+                  <span className="tag muted">{item.edit.find ? "小改" : "整段"}</span>
+                  <span className="spacer" />
+                  <button className="btn sm primary" onClick={() => applyPending(item)}>
+                    应用
+                  </button>
+                </div>
+                {item.edit.find ? (
+                  <div className="chat-edit-body patch">
+                    <div className="patch-del">− {item.edit.find}</div>
+                    <div className="patch-add">+ {item.edit.content}</div>
+                  </div>
+                ) : (
+                  <pre className="chat-edit-body">{item.edit.content.slice(0, 300)}</pre>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="orb-foot">
+            <button className="btn sm ghost" onClick={() => setPending([])}>
+              全部丢弃
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pending.length > 0 && (
+        <button
+          className="orb orb-queue"
+          onClick={() => setQueueOpen(o => !o)}
+          title={`待应用 ${pending.length} 处改动`}
+        >
+          <span className="orb-queue-num">{pending.length}</span>
+        </button>
+      )}
 
       <div className="chat-input">
         <textarea
