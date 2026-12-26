@@ -1815,3 +1815,145 @@ input[type="number"] {
     max-height: 46vh;
   }
 }
+
+/* ============================================================
+   提示条 / 改动对比
+   ============================================================ */
+
+.toaster {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  padding: 9px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: var(--shadow-md);
+  animation: toast-in 0.18s ease-out;
+  white-space: nowrap;
+  max-width: 70vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast.ok {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.toast.err {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.toast.info {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 已应用收起行 */
+.chat-edit.is-applied {
+  background: var(--surface);
+}
+
+.chat-edit.is-applied .chat-edit-head {
+  border-bottom: 0;
+  padding: 8px 10px;
+}
+
+.applied-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.applied-delta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* 红绿 diff */
+.diffview {
+  border-top: 1px solid var(--border);
+}
+
+.diffview-stat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.dv-add {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.dv-del {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.diffview-body {
+  max-height: 300px;
+  overflow: auto;
+  padding: 6px 0;
+  background: var(--surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.dl-row {
+  display: flex;
+  gap: 8px;
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dl-row.add {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.dl-row.del {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.dl-sign {
+  flex: 0 0 auto;
+  width: 10px;
+  user-select: none;
+  font-weight: 700;
+}
+
+.dl-text {
+  flex: 1;
+  min-width: 0;
+}

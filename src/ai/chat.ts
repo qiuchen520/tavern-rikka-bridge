@@ -183,3 +183,21 @@ export function applyChatEdit(ws: WorkspaceState, edit: ChatEdit): WorkspaceStat
 
   return null;
 }
+
+/** 改动前这段内容原样是什么（用来算 diff / 显示字数变化）。 */
+export function currentTextFor(ws: WorkspaceState, edit: ChatEdit): string {
+  const t = edit.target;
+  if (t === "first_mes") return ws.characterFirstMes;
+  if (t === "add:alternate") return "";
+  if (t.startsWith("block:")) {
+    return ws.systemPromptBlocks.find(b => b.key === t.slice(6))?.content ?? "";
+  }
+  if (t.startsWith("entry:")) {
+    const name = t.slice(6).trim();
+    for (const lb of ws.lorebooks) {
+      const hit = lb.entries.find(e => e.name.trim() === name);
+      if (hit) return hit.content;
+    }
+  }
+  return "";
+}

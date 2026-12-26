@@ -11,11 +11,13 @@ import { aiWorldbookCheck } from "../diagnostics/aiWorldbook";
 import { originalFor, resolveAiIssue } from "../diagnostics/aiResolve";
 import { countBySeverity, scoreOf } from "../diagnostics/types";
 import type { CheckResult, Issue } from "../diagnostics/types";
+import { toast } from "../ui/toast";
 import { Help, Icon } from "./ui";
+import { DiffView } from "./DiffView";
 import { AiDiffModal } from "./AiDiffModal";
 
-const MAX_ROUNDS = 4;
-const AI_BUDGET = 6;
+const MAX_ROUNDS = 6;
+const AI_BUDGET = 8;
 
 interface LoopRound {
   round: number;
@@ -56,6 +58,12 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
   const stopRef = useRef(false);
 
   const [modal, setModal] = useState<AiModalState | null>(null);
+  const [lastChange, setLastChange] = useState<{
+    label: string;
+    before: string;
+    after: string;
+  } | null>(null);
+  const [showChange, setShowChange] = useState(false);
 
   const results = useMemo(() => [...ruleResults, ...aiResults], [ruleResults, aiResults]);
   const score = scoreOf(results);
@@ -74,6 +82,7 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
   const mutate = (next: WorkspaceState, label: string) => {
     pushUndo(label);
     dispatch({ type: "REPLACE", workspace: next });
+    toast(`已应用：${label}`, "ok");
   };
 
   const doFix = (issue: Issue) => {
@@ -172,6 +181,8 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
 
   const applyResolved = () => {
     if (!modal || !modal.next) return;
+    setLastChange({ label: modal.next.label, before: modal.original, after: modal.preview });
+    setShowChange(false);
     mutate(modal.next.ws, modal.next.label);
     setModal(null);
   };
@@ -284,7 +295,7 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
               关键词打架、拆得太碎该合并的。
               <br />
               <br />
-              「自动迭代」= 规则修复 + AI 修复反复跑，直到问题清干净或者不再变化（最多 4 轮，最多改 6 次 AI）。
+              「自动迭代」= 规则修复 + AI 修复反复跑，直到问题清干净或者不再变化（最多 6 轮、8 次 AI）。
               每一步都能撤销。
             </Help>
           </div>
@@ -352,6 +363,23 @@ export function DiagnosticsPanel({ workspace, dispatch, ai, onOpenAiSettings }: 
           </button>
         )}
       </div>
+
+      {lastChange && (
+        <div className="chat-edit is-applied">
+          <div className="chat-edit-head">
+            <span className="tag green">已应用</span>
+            <span className="applied-label">{lastChange.label}</span>
+            <span className="applied-delta">
+              {lastChange.before.length} → {lastChange.after.length} 字
+            </span>
+            <span className="spacer" />
+            <button className="btn sm ghost" onClick={() => setShowChange(v => !v)}>
+              {showChange ? "收起" : "看改动"}
+            </button>
+          </div>
+          {showChange && <DiffView before={lastChange.before} after={lastChange.after} />}
+        </div>
+      )}
 
       {loopLog.length > 0 && (
         <div className="loop-log">

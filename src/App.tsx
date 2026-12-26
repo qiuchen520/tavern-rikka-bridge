@@ -27,6 +27,7 @@ import { ToolboxPanel } from "./components/ToolboxPanel";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { StatsPanel } from "./components/StatsPanel";
 import { AiChatPanel } from "./components/AiChatPanel";
+import { Toaster } from "./components/Toaster";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AiSettingsPanel } from "./components/AiSettingsPanel";
 import { loadSettings, saveSettings } from "./ai/settings";
@@ -459,6 +460,8 @@ export default function App() {
           <div className="drop-veil-box">松手就把它读进来</div>
         </div>
       )}
+
+      <Toaster />
     </div>
   );
 }

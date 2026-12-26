@@ -391,7 +391,13 @@ export function checkWorldbook(ws: WorkspaceState): CheckResult {
 
 export function checkKeywordConflicts(ws: WorkspaceState): CheckResult {
   const issues: Issue[] = [];
-  const map = new Map<string, { id: string; name: string }[]>();
+
+  interface Hit {
+    id: string;
+    name: string;
+    lorebookId: string;
+  }
+  const map = new Map<string, Hit[]>();
 
   for (const lb of ws.lorebooks) {
     for (const e of lb.entries) {
@@ -400,59 +406,95 @@ export function checkKeywordConflicts(ws: WorkspaceState): CheckResult {
         const k = raw.trim();
         if (!k) continue;
         const list = map.get(k) ?? [];
-        list.push({ id: e.id, name: e.name || "(未命名)" });
+        list.push({ id: e.id, name: e.name || "(未命名)", lorebookId: lb.id });
         map.set(k, list);
       }
     }
   }
 
+  const rekey = (h: Hit, problem: string, suggestion: string): Issue["aiOp"] => ({
+    kind: "rekey",
+    lorebookId: h.lorebookId,
+    entryId: h.id,
+    problem,
+    suggestion,
+  });
+
+  // 1) 同一个关键词被多个条目共用 —— 从第二个开始，每条都给一个"换关键词"动作
   for (const [k, list] of map) {
-    if (list.length > 1) {
+    if (list.length < 2) continue;
+    for (let i = 1; i < list.length; i++) {
+      const me = list[i];
+      const others = list.filter((_, j) => j !== i).map(h => h.name).join(" / ");
       issues.push({
-        id: `kw:dup:${k}`,
+        id: `kw:dup:${k}:${me.id}`,
         severity: "warning",
-        title: `关键词「${k}」会同时触发 ${list.length} 个条目`,
-        description: "出现一次这个关键词就会把这几个条目全部注入，容易浪费 token。把关键词改精确一点。",
-        location: list.map(l => l.name).join(" / "),
+        title: `关键词「${k}」还会同时触发「${others}」`,
+        description:
+          "聊天里出现一次这个词，两个条目就会被一起注入，白烧 token。给这一条换个不会撞车的词。",
+        location: `${me.name} ↔ ${others}`,
+        aiOp: rekey(
+          me,
+          `关键词「${k}」会和条目「${others}」同时被触发`,
+          "换掉「" + k + "」这个关键词，换成不会撞车、又能准确命中的词",
+        ),
       });
     }
   }
 
-  for (const k of map.keys()) {
-    if (TOO_COMMON_KEYS.includes(k)) {
+  // 2) 过度通用的词 —— 每个用到它的条目各报一条
+  for (const [k, list] of map) {
+    if (!TOO_COMMON_KEYS.includes(k)) continue;
+    for (const h of list) {
       issues.push({
-        id: `kw:common:${k}`,
+        id: `kw:common:${k}:${h.id}`,
         severity: "error",
-        title: `关键词「${k}」太通用了`,
+        title: `条目「${h.name}」用了通用词「${k}」当关键词`,
         description: "这种词几乎每句话里都有，条目会一直被触发，等于常驻。",
-        location: (map.get(k) ?? []).map(l => l.name).join(" / "),
+        location: h.name,
+        aiOp: rekey(
+          h,
+          `关键词「${k}」太通用，几乎每句话都会命中`,
+          "换成一两个更具体、只有说到相关内容时才会出现的词",
+        ),
       });
     }
   }
 
-  // 关键词互为包含：「图书」和「图书馆」会一起命中
+  // 3) 关键词互为包含：「图书」和「图书馆」会一起命中
   const keyList = Array.from(map.keys());
   for (let i = 0; i < keyList.length; i++) {
     for (let j = i + 1; j < keyList.length; j++) {
       const a = keyList[i];
       const b = keyList[j];
       if (a.length < 2 || b.length < 2) continue;
-      if (a.includes(b) || b.includes(a)) {
-        issues.push({
-          id: `kw:contain:${a}:${b}`,
-          severity: "warning",
-          title: `关键词「${a}」和「${b}」互相包含`,
-          description: "长的那个一出现，短的那个也会同时命中，等于一句话激活两个条目。",
-          location: [a, b]
-            .map(k => (map.get(k) ?? []).map(l => l.name).join(" / "))
-            .join("  ↔  "),
-        });
-      }
+      if (!a.includes(b) && !b.includes(a)) continue;
+
+      const shortKey = a.length <= b.length ? a : b;
+      const longKey = shortKey === a ? b : a;
+      const shortHit = (map.get(shortKey) ?? [])[0];
+
+      issues.push({
+        id: `kw:contain:${a}:${b}`,
+        severity: "warning",
+        title: `关键词「${shortKey}」和「${longKey}」互相包含`,
+        description: "长的那个一出现，短的那个也会同时命中，等于一句话激活两个条目。",
+        location: [shortKey, longKey]
+          .map(k => (map.get(k) ?? []).map(h => h.name).join(" / "))
+          .join("  ↔  "),
+        aiOp: shortHit
+          ? rekey(
+              shortHit,
+              `关键词「${shortKey}」是「${longKey}」的一部分，会跟着一起命中`,
+              `把「${shortKey}」换掉，改成和「${longKey}」不重叠、但仍能描述这个条目的词`,
+            )
+          : undefined,
+      });
     }
   }
 
-  // 两个条目共用 2 个以上关键词 → 基本是同一条内容被拆开了
-  const pairHits = new Map<string, { a: string; b: string; n: number }>();
+  // 4) 两个条目共用 2 个以上关键词 → 基本该合并
+  const pairHits = new Map<string, { a: Hit; b: Hit; n: number }>();
   for (const list of map.values()) {
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
@@ -460,26 +502,36 @@ export function checkKeywordConflicts(ws: WorkspaceState): CheckResult {
         const key = `${x.id}|${y.id}`;
         const cur = pairHits.get(key);
         if (cur) cur.n += 1;
-        else pairHits.set(key, { a: x.name, b: y.name, n: 1 });
+        else pairHits.set(key, { a: x, b: y, n: 1 });
       }
     }
   }
   for (const [key, hit] of pairHits) {
     if (hit.n < 2) continue;
+    const sameBook = hit.a.lorebookId === hit.b.lorebookId;
     issues.push({
       id: `kw:overlap:${key}`,
       severity: "warning",
-      title: `「${hit.a}」和「${hit.b}」共用了 ${hit.n} 个关键词`,
+      title: `「${hit.a.name}」和「${hit.b.name}」共用了 ${hit.n} 个关键词`,
       description: "这两个条目几乎总是同时触发，多半是内容该合并成一条。",
-      location: `${hit.a} ↔ ${hit.b}`,
+      location: `${hit.a.name} ↔ ${hit.b.name}`,
+      aiOp: sameBook
+        ? {
+            kind: "merge",
+            lorebookId: hit.a.lorebookId,
+            entryIds: [hit.a.id, hit.b.id],
+            problem: `两个条目共用了 ${hit.n} 个关键词，几乎总是一起被触发`,
+            suggestion: "合并成一条，关键词取并集",
+          }
+        : undefined,
     });
   }
 
   return {
     key: "keyword_conflicts",
     name: "关键词冲突",
-    description: "重复关键词 / 过度通用的词",
-    passed: issues.length === 0,
+    description: "重复关键词 / 过度通用的词 / 互相包含 / 该合并的",
+    passed: issues.filter(i => i.severity === "error").length === 0,
     summary: `${map.size} 个关键词${issues.length ? ` · ${issues.length} 处冲突` : " · 无冲突"}`,
     issues,
   };

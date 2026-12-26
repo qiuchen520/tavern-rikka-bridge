@@ -4,9 +4,11 @@ import type { WorkspaceState } from "../types/model";
 import type { WorkspaceAction } from "../state/reducer";
 import type { AiSettings } from "../ai/settings";
 import { activeProvider } from "../ai/settings";
-import { applyChatEdit, sendChat } from "../ai/chat";
+import { applyChatEdit, currentTextFor, sendChat } from "../ai/chat";
 import type { ChatEdit, ChatTurn } from "../ai/chat";
+import { toast } from "../ui/toast";
 import { Help, Icon } from "./ui";
+import { DiffView } from "./DiffView";
 
 const STORAGE_KEY = "trb.chat";
 const KEEP = 60;
@@ -23,6 +25,12 @@ function loadTurns(): ChatTurn[] {
   }
 }
 
+interface AppliedInfo {
+  label: string;
+  before: string;
+  after: string;
+}
+
 interface Props {
   workspace: WorkspaceState;
   dispatch: Dispatch<WorkspaceAction>;
@@ -35,7 +43,8 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [applied, setApplied] = useState<Record<string, boolean>>({});
+  const [applied, setApplied] = useState<Record<string, AppliedInfo>>({});
+  const [viewing, setViewing] = useState<Record<string, boolean>>({});
   const [undo, setUndo] = useState<WorkspaceState[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -82,6 +91,7 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
   };
 
   const applyEdit = (turnIdx: number, editIdx: number, edit: ChatEdit) => {
+    const before = currentTextFor(workspace, edit);
     const next = applyChatEdit(workspace, edit);
     if (!next) {
       setError(`这条改不了：没找到 ${edit.label}（世界书条目名可能对不上）`);
@@ -90,32 +100,34 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     setError(null);
     setUndo(u => [...u, workspace].slice(-10));
     dispatch({ type: "REPLACE", workspace: next });
-    setApplied(a => ({ ...a, [`${turnIdx}-${editIdx}`]: true }));
+    setApplied(a => ({
+      ...a,
+      [`${turnIdx}-${editIdx}`]: { label: edit.label, before, after: edit.content },
+    }));
+    toast(`已应用到「${edit.label}」`, "ok");
   };
 
   const applyAll = (turnIdx: number, edits: ChatEdit[]) => {
     let cur = workspace;
-    let ok = 0;
-    edits.forEach(e => {
+    const infos: Record<string, AppliedInfo> = {};
+    edits.forEach((e, j) => {
+      const before = currentTextFor(cur, e);
       const next = applyChatEdit(cur, e);
       if (next) {
         cur = next;
-        ok += 1;
+        infos[`${turnIdx}-${j}`] = { label: e.label, before, after: e.content };
       }
     });
-    if (ok === 0) {
+
+    const okCount = Object.keys(infos).length;
+    if (okCount === 0) {
       setError("这些改动一个都没应用上");
       return;
     }
     setUndo(u => [...u, workspace].slice(-10));
     dispatch({ type: "REPLACE", workspace: cur });
-    setApplied(a => {
-      const next = { ...a };
-      edits.forEach((_, j) => {
-        next[`${turnIdx}-${j}`] = true;
-      });
-      return next;
-    });
+    setApplied(a => ({ ...a, ...infos }));
+    toast(`已应用 ${okCount} 处改动`, "ok");
   };
 
   const undoLast = () => {
@@ -123,12 +135,14 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
     const last = undo[undo.length - 1];
     setUndo(undo.slice(0, -1));
     dispatch({ type: "REPLACE", workspace: last });
+    toast("已撤销上一次应用", "info");
   };
 
   const newChat = () => {
     if (turns.length > 0 && !confirm("清空当前对话？")) return;
     setTurns([]);
     setApplied({});
+    setViewing({});
     setError(null);
   };
 
@@ -142,14 +156,14 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
               直接跟它说要改什么，比如「把角色描述写具体一点」「帮我加一条世界书条目」。
               <br />
               <br />
-              它回你话的同时，会在下面列出想改的地方（改动前 → 改动后），点「应用」才会真的写进工作区。
-              不点就只是建议，不会动你的卡。
+              它回你话的同时，会在下面列出想改的地方，点「应用」才会真的写进工作区。
+              应用之后那条会收起来变成一行确认，点「看改动」可以展开红绿对比。
               <br />
               <br />
               它能看到你当前整张卡（角色信息、设定、世界书），所以回答是照着这张卡来的。
             </Help>
           </div>
-          <p className="panel-desc">边聊边改：说完直接在下面的改动卡片上点「应用」。</p>
+          <p className="panel-desc">边聊边改：点「应用」写进工作区，右下角会提示，改动可对比、可撤销。</p>
         </div>
 
         <div className="panel-actions">
@@ -197,30 +211,54 @@ export function AiChatPanel({ workspace, dispatch, ai, onOpenAiSettings }: Props
                 <div className="chat-edits-head">
                   <span className="tag muted">想改 {t.edits.length} 处</span>
                   <span className="spacer" />
-                  {t.edits.length > 1 &&
-                    !t.edits.every((_, j) => applied[`${i}-${j}`]) && (
-                      <button className="btn sm" onClick={() => applyAll(i, t.edits ?? [])}>
-                        全部应用
-                      </button>
-                    )}
+                  {t.edits.length > 1 && !t.edits.every((_, j) => applied[`${i}-${j}`]) && (
+                    <button className="btn sm" onClick={() => applyAll(i, t.edits ?? [])}>
+                      全部应用
+                    </button>
+                  )}
                 </div>
 
-                {t.edits.map((e, j) => (
-                  <div key={j} className="chat-edit">
-                    <div className="chat-edit-head">
-                      <span className="tag">{e.label}</span>
-                      <span className="spacer" />
-                      {applied[`${i}-${j}`] ? (
-                        <span className="tag green">已应用</span>
-                      ) : (
+                {t.edits.map((e, j) => {
+                  const key = `${i}-${j}`;
+                  const info = applied[key];
+
+                  // 已应用 → 收起来，只留一行确认
+                  if (info) {
+                    const open = viewing[key] ?? false;
+                    return (
+                      <div key={j} className="chat-edit is-applied">
+                        <div className="chat-edit-head">
+                          <span className="tag green">已应用</span>
+                          <span className="applied-label">{info.label}</span>
+                          <span className="applied-delta">
+                            {info.before.length} → {info.after.length} 字
+                          </span>
+                          <span className="spacer" />
+                          <button
+                            className="btn sm ghost"
+                            onClick={() => setViewing(v => ({ ...v, [key]: !open }))}
+                          >
+                            {open ? "收起" : "看改动"}
+                          </button>
+                        </div>
+                        {open && <DiffView before={info.before} after={info.after} />}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={j} className="chat-edit">
+                      <div className="chat-edit-head">
+                        <span className="tag">{e.label}</span>
+                        <span className="spacer" />
                         <button className="btn sm primary" onClick={() => applyEdit(i, j, e)}>
                           应用
                         </button>
-                      )}
+                      </div>
+                      <pre className="chat-edit-body">{e.content}</pre>
                     </div>
-                    <pre className="chat-edit-body">{e.content}</pre>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
